@@ -65,7 +65,10 @@ Select an existing same-project commitment explicitly using `reqall_session
 
 1. Load `reqall-persist`. Before outcome writes, capture `reqall_session action=status`
    with the actual `session_id`, `work_revision`, and pending intent/work snapshot.
-2. Save durable outcomes using `upsert_record`. Prefer inline `links` with explicit
+2. Save durable outcomes using `upsert_record`. A create never overwrites: a
+   look-alike in the same project and kind fails with `error.code:
+   duplicate_candidate` and saves nothing, links included. Read `error.candidates`
+   and resend with that `id` (same item) or `allow_duplicate: true` (different item). Prefer inline `links` with explicit
    `target_id`, `target_table`, `relationship`, and `direction`. Fulfilled intent is
    covered by an outcome that `implements` it; remaining work by an open gap todo
    that `blocks` it. Do not fabricate coverage or links merely to clear a gate.

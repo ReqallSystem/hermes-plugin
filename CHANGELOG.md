@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026.11.1
+
+- Follow the server's new create-time duplicate check (reqall_net#128): a create
+  that resembles an existing record is no longer merged into it. The persist,
+  document, intend and triage skills and AGENTS.md explain `action: deduplicated`
+  (identical record already exists) and `error.code: duplicate_candidate` (nothing
+  saved; resend with the candidate `id` or `allow_duplicate: true`).
+- Surface a failed tool call's structured error (code, message, candidates) as the
+  normalized `error` instead of the generic `mcp_error`.
+- A refused look-alike is never counted as a persisted outcome. Regression test
+  added; all 210 offline tests pass.
+
 ## 2026.10.4
 
 - Validate a Git origin's final org/repo against the shared automatic-name grammar

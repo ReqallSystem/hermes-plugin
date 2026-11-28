@@ -73,6 +73,18 @@ intent with real links, and its kind/status are checked again at readback.
    Check top-level success **and every per-link result**. Expected link `action`
    values are `created` / `existing`; `error`, missing entries, or a count mismatch
    means partial failure. A saved record is not proof that its links saved.
+   **Duplicate check.** Creating a record (`upsert_record` without `id`) never
+   overwrites another one. If the result is `action: deduplicated`, the identical
+   record already exists: treat it as saved. If the call fails with
+   `error.code: duplicate_candidate`, **nothing was saved and no links were applied**;
+   `error.candidates` lists look-alike records in the same project and kind (`id`,
+   `title`, `status`, `similarity`, `written_by_this_session`, `excerpt`). Read
+   them, then resend: with the candidate's `id` when it is the same item, using a
+   body that keeps what it already says and adds what is new (`get_record` first
+   when the excerpt is not enough); or with `allow_duplicate: true` when yours is a
+   different item that only shares the topic. Never stop at the error, and never
+   use `allow_duplicate` just to get past it. Omit `allow_duplicate` when the tool
+   schema does not list it (older server).
 5. **Repair links without duplicate records.** For an existing-pair relationship
    without a record change, or a legacy server explicitly rejecting inline links,
    use `reqall action=upsert_link` with `source_id`, `source_table`, `target_id`,

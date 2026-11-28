@@ -94,6 +94,12 @@ Reqall record with priority.
      details, verify the readback, and stop
    - If related: proceed to create a new record and link it in step 8
 
+   The server repeats this check when the record is created: a look-alike
+   makes `upsert_record` fail with `error.code: duplicate_candidate` and saves
+   nothing. Show `error.candidates` to the user and ask the same question,
+   then resend with the candidate's `id` (same issue) or with
+   `allow_duplicate: true` (a separate issue).
+
 6. **Determine priority** -- Assess priority using the Priority Scale
    based on these signals:
    - Severity from the user's description and answers

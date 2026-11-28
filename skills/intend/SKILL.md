@@ -62,8 +62,12 @@ Use `upsert_project` with the exact binding only when needed to obtain `project_
 1. **Confirm agreement from the conversation.** Capture requirements already given;
    ask only when unresolved ambiguity changes scope. Do not record guesses as agreed.
 2. **Deduplicate.** Search conceptually within the selected project, then get the
-   relevant `spec` / `arch` records in full. Prefer the existing agreed record;
-   server deduplication alone does not prove equivalent scope.
+   relevant `spec` / `arch` records in full. Prefer the existing agreed record.
+   The server also checks at write time: a create that resembles an existing
+   record fails with `error.code: duplicate_candidate` and saves nothing. Read
+   `error.candidates`; resend with the candidate's `id` when it is the same
+   intent, or with `allow_duplicate: true` when the scope is genuinely different.
+   Similar wording alone does not prove equivalent scope.
 3. **Persist only a meaningful change.** Use `upsert_project` with the exact binding
    if needed. `upsert_record` creates `kind: spec`, `status: open` for intended
    behavior, or `kind: arch`, `status: resolved` for an agreed decision. Updates use

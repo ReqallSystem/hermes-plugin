@@ -57,6 +57,18 @@ Use `upsert_project` with the exact binding only when needed to obtain `project_
 3. `reqall action=upsert_record` with the project, kind, explicit status, title,
    body, and known inline links. Body records what changed, why, actual evidence,
    acceptance coverage, and unfinished work. Link to the selected intent when valid.
+   **Duplicate check.** Creating a record (`upsert_record` without `id`) never
+   overwrites another one. If the result is `action: deduplicated`, the identical
+   record already exists: treat it as saved. If the call fails with
+   `error.code: duplicate_candidate`, **nothing was saved and no links were applied**;
+   `error.candidates` lists look-alike records in the same project and kind (`id`,
+   `title`, `status`, `similarity`, `written_by_this_session`, `excerpt`). Read
+   them, then resend: with the candidate's `id` when it is the same item, using a
+   body that keeps what it already says and adds what is new (`get_record` first
+   when the excerpt is not enough); or with `allow_duplicate: true` when yours is a
+   different item that only shares the topic. Never stop at the error, and never
+   use `allow_duplicate` just to get past it. Omit `allow_duplicate` when the tool
+   schema does not list it (older server).
 4. Verify record and required links using the contract below, then report its ID
    and any partial failure in one line.
 5. Documenting one item does **not** reconcile all session work. Use `reqall-persist`

@@ -47,6 +47,20 @@ class WorkflowTests(unittest.TestCase):
             hooks.post_tool_call('reqall', args={'action': 'upsert_record'}, result=bad, session_id='s')
         self.assertEqual(state.load('s')['written_intents'], [1])
 
+    def test_refused_look_alike_is_not_a_saved_outcome(self):
+        wf = importlib.import_module('reqall.workflow')
+        state.save('s', dict(state.load('s'), project_id=7, project_name='org/repo'))
+        refused = {'isError': True, 'structuredContent': {'ok': False, 'error': {
+            'code': 'duplicate_candidate', 'message': 'Not saved',
+            'candidates': [{'id': 41, 'project_id': 7, 'kind': 'todo', 'title': 'Existing', 'status': 'open'}]}}}
+        wf.track_result('s', 'reqall', {'action': 'upsert_record', 'arguments': {'project_id': 7, 'kind': 'todo', 'title': 'New'}}, refused)
+        st = state.load('s')
+        self.assertEqual(st.get('outcome_records', []), [])
+        self.assertEqual(st.get('pending_write_failures', []), [])
+        normalized = client.normalize_result(refused)
+        self.assertFalse(normalized['ok'])
+        self.assertEqual(normalized['error']['candidates'][0]['id'], 41)
+
     def test_acknowledge_exact_records_links_and_revision(self):
         wf = importlib.import_module('reqall.workflow')
         state.save('s', dict(state.load('s'), project_id=7, project_name='org/repo', dirty=True,

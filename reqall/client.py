@@ -75,7 +75,13 @@ def normalize_result(payload: Any) -> Dict[str, Any]:
     if isinstance(payload, list):
         return {"ok": True, "data": payload, "text": _as_text(payload)}
     if payload.get("isError") or payload.get("error") or payload.get("ok") is False:
-        return {**payload, "ok": False, "error": payload.get("error") or "mcp_error"}
+        error = payload.get("error")
+        structured = payload.get("structuredContent")
+        if not error and isinstance(structured, dict):
+            # A tool-level failure keeps its details (for example the
+            # duplicate_candidate look-alikes) inside the structured envelope.
+            error = structured.get("error")
+        return {**payload, "ok": False, "error": error or "mcp_error"}
     if "result" in payload:
         return normalize_result(payload["result"])
     if "structuredContent" in payload:
