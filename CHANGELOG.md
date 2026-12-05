@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026.12.5
+
+- Track delegated results at child completion rather than treating every delegate
+  control call as work. Documenter receipts suggest IDs to verify, never proof
+  that the parent session is reconciled.
+- Associate identified record writes with the revision at dispatch, so edits made
+  while the write runs still need coverage. Reminders name existing outcomes and
+  partial saves; acknowledged paths do not reopen work at the same turn's gate.
+- Explain server-side redaction, including high-entropy placeholders, in the
+  writing skills. Keep readback and edge verification without resubmitting secrets.
+
 ## 2026.11.1
 
 - Follow the server's new create-time duplicate check (reqall_net#128): a create

@@ -282,8 +282,9 @@ class ReconciliationEdgesTests(unittest.TestCase):
         self.assertEqual(state.load('s')['outcome_revisions'], original)
 
     def test_acknowledging_project_b_preserves_project_a_work_only(self):
-        hooks.post_tool_call('delegate_task', args={'path': 'a.py'},
-                             result={'ok': True}, session_id='s')
+        state.mark_dirty('s', 'a.py')
+        hooks.subagent_start(parent_session_id='s', child_session_id='c', child_goal='investigate')
+        hooks.subagent_stop(parent_session_id='s', child_session_id='c', child_status='completed')
         before = state.load('s')
         with patch.dict(os.environ, {'REQALL_PROJECT_NAME': 'org/b'}):
             hooks.on_session_start(session_id='s')

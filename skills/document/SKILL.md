@@ -59,13 +59,13 @@ Use `upsert_project` with the exact binding only when needed to obtain `project_
    acceptance coverage, and unfinished work. Link to the selected intent when valid.
    **Duplicate check.** Creating a record (`upsert_record` without `id`) never
    overwrites another one. If the result is `action: deduplicated`, the identical
-   record already exists: treat it as saved. If the call fails with
+   record already exists: use the returned ID and verify the record and links;
+   do not create another copy. If the call fails with
    `error.code: duplicate_candidate`, **nothing was saved and no links were applied**;
    `error.candidates` lists look-alike records in the same project and kind (`id`,
-   `title`, `status`, `similarity`, `written_by_this_session`, `excerpt`). Read
-   them, then resend: with the candidate's `id` when it is the same item, using a
-   body that keeps what it already says and adds what is new (`get_record` first
-   when the excerpt is not enough); or with `allow_duplicate: true` when yours is a
+   `title`, `status`, `similarity`, `written_by_this_session`, `excerpt`). Fetch
+   the full candidate with `get_record` before updating it. For the same item,
+   use its `id`, preserving existing facts and adding only what is new; use `allow_duplicate: true` only for a
    different item that only shares the topic. Never stop at the error, and never
    use `allow_duplicate` just to get past it. Omit `allow_duplicate` when the tool
    schema does not list it (older server).
@@ -74,6 +74,14 @@ Use `upsert_project` with the exact binding only when needed to obtain `project_
 5. Documenting one item does **not** reconcile all session work. Use `reqall-persist`
    for a full status snapshot and verified `reqall_session action=acknowledge`
    with `record_ids`, `work_revision`, and `session_id`. Never clear work manually.
+
+## Delegated documentation
+
+If asked to document a batch, cover every item in the supplied summary. Use
+one record for a single outcome and separate records for distinct findings.
+Return each verified ID with what it covers, and explicitly name anything
+unsaved or unlinked. A parent can reuse those IDs instead of creating copies.
+A delegate’s completion message does not acknowledge the parent’s revision.
 
 ## Inline links and verification
 
@@ -95,6 +103,17 @@ explicitly rejects inline links, use `upsert_link` with `source_id`, `source_tab
 links. On an ambiguous response, inspect readbacks before retrying; retry only
 missing links, never recreate a record that already saved. Report remaining
 failures rather than treating transport success as persistence success.
+
+## Automatic redaction
+
+Omit secrets and unnecessary personal data before calling Reqall. The server
+silently replaces detected credentials and personal data (such as email, phone
+and IP addresses) with typed placeholders such as `[redacted:github_token]`.
+Other long random-looking strings, including generated IDs and base64 blobs,
+can become `[redacted:high_entropy]`; file paths are left alone. The record is
+still saved and searchable. Describe the finding without relying on the value.
+On readback, verify the remaining evidence and links; never resend, reword or
+encode the value to get it stored.
 
 ## Pitfalls
 

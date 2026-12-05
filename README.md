@@ -134,7 +134,9 @@ background is not a commitment. Select existing agreed intent explicitly with
 ### Verified acknowledgement
 
 1. `reqall_session action=status` → capture `session_id`, `work_revision`, and pending intent.
-2. Persist outcomes through `reqall action=upsert_record`, supplying inline `links`.
+2. Check existing outcome IDs, including delegated results, before writing. If there
+   is nothing new and nothing pending, stop. Otherwise persist outcomes through
+   `reqall action=upsert_record`, supplying inline `links` and the existing `id` for updates.
 3. Verify each record and edge. Fulfilled intent has an outcome `implements` the
    spec; remaining work has an open gap todo `blocks` the spec.
 4. `reqall_session action=acknowledge` with that `session_id`, snapshot `work_revision`,
@@ -149,7 +151,16 @@ The old `/reqall clear-dirty` command explains the replacement but cannot clear 
 Inline links save round trips, **not an all-or-nothing transaction**. Check every
 requested link result (`created`, `existing`, `error`) and use exact readbacks after
 uncertain results. `upsert_link` remains available for existing pairs or older servers.
-Never recreate a saved record merely because one link failed.
+Never recreate a saved record merely because one link failed. A create returning
+`action: deduplicated` identifies an existing record; verify that ID and its edges.
+`error.code: duplicate_candidate` saves neither record nor links. Read the full
+candidate before merging new evidence by `id`; use `allow_duplicate: true` only
+for a genuinely distinct item, not to bypass the check.
+
+Reqall silently redacts detected secrets, personal data and other long random-looking
+strings before saving records. Placeholders such as `[redacted:github_token]` or
+`[redacted:high_entropy]` are expected on readback; the record remains searchable.
+Omit sensitive values before sending, and never retry to recover a redacted value.
 
 ## Project subscriptions
 
@@ -188,6 +199,14 @@ specific edit when more context is needed. `pre_verify` is an edited-file gate,
 **not** a universal Stop hook: persist meaningful chat, research, and delegated
 findings explicitly. There is no general-plugin pre-compaction tool round; save
 intent incrementally. This plugin does not replace the active memory provider.
+
+Claude Code’s `reqall-documenter` has launch/finish tracking and a final-line
+handoff (`Documented:`, `Nothing to document.`, or `Incomplete:`). Hermes does
+not use that verdict to clear pending work. If a delegate reports saved IDs,
+prefix its goal with `reqall-documenter:` when dispatching a dedicated documenter
+so Hermes can surface its `Documented: #ID` lines as lookup hints. Always
+read them and their links; reconcile the parent’s snapshot, including later
+edits, through `reqall_session`. Do not write a second record for the handoff.
 
 Failed/blocked tool attempts are not completed work. Shell compounds and redirects
 are classified conservatively. Hooks fail open on errors without claiming success.

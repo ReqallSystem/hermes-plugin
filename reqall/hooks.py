@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 from typing import Any, Dict, Optional
 
 from . import client, state
@@ -47,7 +48,7 @@ def _tool_path(tool_name: str, args: Dict[str, Any]) -> str:
 
 
 def _is_mutating(tool_name: str, args: Dict[str, Any]) -> bool:
-    if tool_name in {'write_file', 'patch', 'skill_manage', 'execute_code', 'delegate_task'}:
+    if tool_name in {'write_file', 'patch', 'skill_manage', 'execute_code'}:
         return True
     if tool_name != 'terminal':
         return False
@@ -76,6 +77,13 @@ def _successful(result: Any, status: Any = None) -> bool:
     if str(result.get('status')).lower() in failed or result.get('exit_code') not in (None, 0):
         return False
     return all(_successful(result[k]) for k in ('result', 'data', 'structuredContent') if isinstance(result.get(k), dict))
+
+
+def _bookkeeping_only(command: str) -> bool:
+    # Recognize common literal forms only. Unknown options, redirects, shell
+    # substitutions, and mixed commands stay on the conservative tracking path.
+    simple = r'(?:git add (?:\.|-A)|git commit -m "[\w .,/:#-]+"|git push(?: [\w./-]+){0,2}|gh pr (?:create|merge)(?: [0-9]+)?)'
+    return all(re.fullmatch(simple, part.strip()) for part in command.split('&&')) and ' --' not in command
 
 
 def _mutation_observed(tool_name: str, result: Any, status: Any = None) -> bool:
@@ -116,6 +124,7 @@ def _bind(st: Dict[str, Any], prompt: str = '', **kwargs: Any):
         st['prompt_project_name'] = selected
     binding = bind_project(cwd=_cwd(**kwargs), prompt=prompt, selected=selected)
     if st.get('project_name') != binding.name:
+        st.pop('acknowledged_turn_paths', None)
         st['project_id'] = None
         # The subscription cursor belongs to the old project; release it at session end.
         stale = st.pop('subscribed_project_id', None)
@@ -124,7 +133,7 @@ def _bind(st: Dict[str, Any], prompt: str = '', **kwargs: Any):
         # IDs are scoped to their binding; never reconcile old-project intent here.
         defaults = dict(consulted_records=[], selected_intents=[], written_intents=[],
                         outcome_records=[], outcome_revisions={}, pending_write_failures=[], dirty=False,
-                        touched_paths=[], delegate_activity=False)
+                        touched_paths=[], delegate_activity=False, documenter_record_ids=[])
         buckets = st.setdefault('project_workflows', {})
         old = st.get('project_name')
         if old:
@@ -155,13 +164,73 @@ def on_session_start(**kwargs: Any) -> None:
         logger.exception('reqall session start failed (fail-open)')
 
 
-def _persist_nudge(project: Optional[str], paths: str, source: str) -> str:
+def subagent_start(parent_session_id=None, child_session_id=None, child_goal='', **kwargs):
+    """Remember launch scope, not the raw goal or any cross-profile child state."""
+    if not parent_session_id or not child_session_id:
+        return
+    try:
+        def start(st):
+            runs = st.setdefault('child_runs', {})
+            runs.pop(child_session_id, None)
+            runs[child_session_id] = dict(project=st.get('project_name'), at=time.time(),
+                revision=st.get('work_revision', 0),
+                documenter=isinstance(child_goal, str) and child_goal.startswith('reqall-documenter:'))
+            if len(runs) > 64:
+                runs.pop(next(iter(runs)))
+        state.update(parent_session_id, start)
+    except Exception:
+        logger.exception('reqall child start failed (fail-open)')
+
+
+def subagent_stop(parent_session_id=None, child_session_id=None, child_status=None,
+                  child_summary=None, tool_call_history=None, **kwargs):
+    if not parent_session_id or not child_session_id:
+        return
+    try:
+        def finish(st):
+            run = st.get('child_runs', {}).pop(child_session_id, None)
+            if not run:
+                return  # repeated or uncorrelated stop; no known project
+            target = st
+            if run['project'] and run['project'] != st.get('project_name'):
+                target = st.get('project_workflows', {}).get(run['project'])
+                if target is None:
+                    return
+            if run['documenter']:
+                # A receipt is a lookup hint, not a verified save or coverage.
+                ids = re.findall(r'^Documented: #([1-9][0-9]{0,17})\b', child_summary or '', re.M) if isinstance(child_summary, str) else []
+                hints = target.get('documenter_record_ids', []) + list(map(int, ids[-20:]))
+                target['documenter_record_ids'] = list(dict.fromkeys(hints))[-20:]
+            elif child_status == 'completed' or tool_call_history:
+                target.update(dirty=True, delegate_activity=True)
+                if target is st:
+                    st['work_revision'] = int(st.get('work_revision', 0)) + 1
+        state.update(parent_session_id, finish)
+    except Exception:
+        logger.exception('reqall child completion failed (fail-open)')
+
+
+def _persist_nudge(st: Dict[str, Any]) -> str:
+    project, source = st.get('project_name'), st.get('project_source', 'unbound')
+    paths = ', '.join(st.get('touched_paths', [])[:8])
+    hints = ''
+    if any(r.get('documenter') and r.get('project') == project and
+           0 <= time.time() - r.get('at', 0) < 300 for r in st.get('child_runs', {}).values()):
+        hints += ' A documenter is in progress for its launch snapshot; coordinate before writing the same work.'
+    reported = st.get('documenter_record_ids', [])
+    if reported:
+        hints += ' Unverified documenter IDs (check project and content before reusing): ' + ', '.join(f'#{i}' for i in reported) + '.'
+    existing = st.get('outcome_records', [])
+    if existing:
+        hints += ' Already written: ' + ', '.join(f'#{i}' for i in existing[-20:]) + '. Verify and acknowledge current outcomes without rewriting. For newer work on the same item, update by ID.'
+    if st.get('pending_write_failures'):
+        hints += ' Partial saves: repair and verify by existing ID, never recreate: ' + str(st['pending_write_failures'][-20:]) + '.'
     return (
         f'[reqall] Persist meaningful work (touched: {paths}; project={project or "RESOLVE FIRST"}; source={source}). '
         'Use reqall_skill name=reqall-persist. Read reqall_session action=status with this session_id; '
         'persist exact outcome records and implements links to selected/written intent, or gap todo blocks links. '
         'Then reqall_session action=acknowledge with session_id, record_ids and the observed work_revision. '
-        'A write alone does not acknowledge reconciliation. If unavailable, continue and disclose the gap; dirty state remains.'
+        'A write alone does not acknowledge reconciliation. If unavailable, continue and disclose the gap; dirty state remains.' + hints
     )
 
 
@@ -217,6 +286,7 @@ def pre_llm_call(**kwargs: Any) -> Optional[Dict[str, str]]:
             bindings.append(_bind(st, prompt=prompt, **kwargs))
             _ensure_origin(st, sid)
             st.update(last_user_prompt=prompt[:500], persist_nudge_sent=False)
+            st.pop('acknowledged_turn_paths', None)
             st.pop('last_pre_edit_note', None)
             st.pop('pending_doc_nudge', None)
         st = state.update(sid, begin)
@@ -240,7 +310,7 @@ def pre_llm_call(**kwargs: Any) -> Optional[Dict[str, str]]:
         if updates:
             chunks.append(updates)
         if st.get('dirty') or st.get('selected_intents') or st.get('written_intents'):
-            chunks.append(_persist_nudge(binding.name, ', '.join(st.get('touched_paths', [])[:8]), binding.source))
+            chunks.append(_persist_nudge(st))
         if chunks:
             chunks.append(f'[reqall] session_id={sid}; work_revision={st.get("work_revision", 0)}')
             return {'context': '\n\n'.join(chunks)}
@@ -252,7 +322,19 @@ def pre_llm_call(**kwargs: Any) -> Optional[Dict[str, str]]:
 
 def pre_tool_call(tool_name: str = '', args: Optional[Dict] = None,
                   params: Optional[Dict] = None, **kwargs: Any):
-    """No network, no queued recall, no unsupported context return or blocking."""
+    """Snapshot identified writes before dispatch; never block or call the network."""
+    try:
+        sid, call_id = _session_id(**kwargs), kwargs.get('tool_call_id')
+        native_write = tool_name == 'reqall' and (args or params or {}).get('action') == 'upsert_record'
+        if sid and isinstance(call_id, str) and call_id and (native_write or tool_name.lower() == 'mcp__reqall__upsert_record'):
+            def remember(st):
+                starts = st.setdefault('write_starts', {})
+                starts[call_id] = st.get('work_revision', 0)
+                if len(starts) > 64:
+                    starts.pop(next(iter(starts)))
+            state.update(sid, remember)
+    except Exception:
+        logger.exception('reqall write snapshot failed (fail-open)')
     return None
 
 
@@ -271,11 +353,12 @@ def post_tool_call(tool_name: str = '', args: Optional[Dict] = None,
             partial_save = (status in {'error', 'failed', 'partial'}
                             and client.normalize_result(result).get('record_saved'))
             if _successful({}, status) or partial_save:
-                track_result(sid, tool_name, args, result)
+                track_result(sid, tool_name, args, result, call_id=kwargs.get('tool_call_id'))
         elif _is_mutating(tool_name, args) and _mutation_observed(tool_name, result, kwargs.get('status')):
+            if (tool_name == 'terminal' and _successful(result, kwargs.get('status'))
+                    and _bookkeeping_only(str(args.get('command') or ''))):
+                return
             state.mark_dirty(sid, _tool_path(tool_name, args) or tool_name)
-            if tool_name == 'delegate_task':
-                state.update(sid, lambda st: st.update(delegate_activity=True))
     except Exception:
         logger.exception('reqall tool tracking failed (fail-open)')
 
@@ -289,7 +372,8 @@ def pre_verify(**kwargs: Any) -> Optional[Dict[str, str]]:
         def gate(st):
             if st.get('persist_nudge_sent'):
                 return
-            changed = kwargs.get('changed_paths') or []
+            changed = [p for p in kwargs.get('changed_paths') or [] if isinstance(p, str)
+                       and p not in st.get('acknowledged_turn_paths', [])]
             if changed and not st.get('dirty'):
                 st['dirty'] = True
                 st['work_revision'] = int(st.get('work_revision', 0)) + 1
@@ -297,7 +381,7 @@ def pre_verify(**kwargs: Any) -> Optional[Dict[str, str]]:
             if not (st.get('dirty') or st.get('selected_intents') or st.get('written_intents')):
                 return
             st['persist_nudge_sent'] = True
-            sent.append(_persist_nudge(st.get('project_name'), ', '.join(st.get('touched_paths', [])[:8]), st.get('project_source', 'unbound')) + f' session_id={sid}; work_revision={st.get("work_revision", 0)}')
+            sent.append(_persist_nudge(st) + f' session_id={sid}; work_revision={st.get("work_revision", 0)}')
         state.update(sid, gate)
         return {'action': 'continue', 'message': sent[0]} if sent else None
     except Exception:

@@ -56,7 +56,9 @@ with tempfile.TemporaryDirectory(prefix='reqall-host-') as home:
              patch.object(pkg.client, 'mcp_call', side_effect=AssertionError('unexpected API operation')):
             sid = 'host-smoke-session'
             callbacks['on_session_start'](session_id=sid)
-            pkg.state.update(sid, lambda st: st.update(project_id=7))
+            # This offline fixture has a project but no subscription service.
+            # Leave the strict network mock in place for unexpected operations.
+            pkg.state.update(sid, lambda st: st.update(project_id=7, subscriptions_unavailable=True))
             before = pkg.state.load(sid)
             assert plugins._dispatch_pre_tool_call_hooks('write_file', {'path': 'a.py'}, session_id=sid) == (None, None)
             _emit_post_tool_call_hook(function_name='write_file', function_args={'path': 'a.py'},

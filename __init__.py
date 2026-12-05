@@ -18,6 +18,8 @@ from .reqall.hooks import (
     pre_llm_call,
     pre_tool_call,
     pre_verify,
+    subagent_start,
+    subagent_stop,
 )
 from .reqall.install import ensure_installs
 from .reqall.mcp_status import probe_mcp_host
@@ -70,6 +72,8 @@ def register(ctx) -> None:
     ctx.register_hook("pre_tool_call", pre_tool_call)
     ctx.register_hook("post_tool_call", post_tool_call)
     ctx.register_hook("pre_verify", pre_verify)
+    ctx.register_hook("subagent_start", subagent_start)
+    ctx.register_hook("subagent_stop", subagent_stop)
     ctx.register_hook("on_session_end", on_session_end)
     ctx.register_hook("on_session_finalize", on_session_finalize)
 

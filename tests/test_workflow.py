@@ -156,7 +156,8 @@ class WorkflowTests(unittest.TestCase):
         for command in ('git status; touch code.py', 'cat x && rm x', 'echo $(touch x)', 'git branch new'):
             self.assertTrue(hooks._is_mutating('terminal', {'command': command}))
         self.assertFalse(hooks._is_mutating('terminal', {'command': 'git status --short'}))
-        hooks.post_tool_call(tool_name='delegate_task', args={'goal': 'implement'}, result={'status': 'completed'}, session_id='delegate')
+        hooks.subagent_start(parent_session_id='delegate', child_session_id='c', child_goal='implement')
+        hooks.subagent_stop(parent_session_id='delegate', child_session_id='c', child_status='completed')
         self.assertTrue(state.load('delegate')['dirty'])
         self.assertTrue(state.load('delegate')['delegate_activity'])
         self.assertIsNone(hooks.pre_tool_call(tool_name='patch', args={'path': 'a'}, session_id='s'))

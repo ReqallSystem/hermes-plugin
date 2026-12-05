@@ -67,7 +67,8 @@ Use `upsert_project` with the exact binding only when needed to obtain `project_
    record fails with `error.code: duplicate_candidate` and saves nothing. Read
    `error.candidates`; resend with the candidate's `id` when it is the same
    intent, or with `allow_duplicate: true` when the scope is genuinely different.
-   Similar wording alone does not prove equivalent scope.
+   If the response is `action: deduplicated`, verify the returned ID and links
+   rather than creating another spec. Similar wording alone does not prove equivalent scope.
 3. **Persist only a meaningful change.** Use `upsert_project` with the exact binding
    if needed. `upsert_record` creates `kind: spec`, `status: open` for intended
    behavior, or `kind: arch`, `status: resolved` for an agreed decision. Updates use
@@ -97,6 +98,17 @@ Use `upsert_project` with the exact binding only when needed to obtain `project_
    Check success and read `reqall_session action=status` to confirm selection.
    Selection is not evidence that implementation is complete and does not clear work.
 6. Report the selected record ID and any persistence/link failure briefly.
+
+## Automatic redaction
+
+Omit secrets and unnecessary personal data before calling Reqall. The server
+silently replaces detected credentials and personal data (such as email, phone
+and IP addresses) with typed placeholders such as `[redacted:github_token]`.
+Other long random-looking strings, including generated IDs and base64 blobs,
+can become `[redacted:high_entropy]`; file paths are left alone. The record is
+still saved and searchable. Describe the finding without relying on the value.
+On readback, verify the remaining evidence and links; never resend, reword or
+encode the value to get it stored.
 
 ## Pitfalls
 

@@ -98,7 +98,9 @@ Reqall record with priority.
    makes `upsert_record` fail with `error.code: duplicate_candidate` and saves
    nothing. Show `error.candidates` to the user and ask the same question,
    then resend with the candidate's `id` (same issue) or with
-   `allow_duplicate: true` (a separate issue).
+   `allow_duplicate: true` (a separate issue). Read the full candidate before
+   updating it; preserve existing evidence. On `action: deduplicated`, verify
+   the returned ID and links instead of creating another issue.
 
 6. **Determine priority** -- Assess priority using the Priority Scale
    based on these signals:
@@ -189,6 +191,17 @@ explicitly rejects inline links, use `upsert_link` with `source_id`, `source_tab
 links. On an ambiguous response, inspect readbacks before retrying; retry only
 missing links, never recreate a record that already saved. Report remaining
 failures rather than treating transport success as persistence success.
+
+## Automatic redaction
+
+Omit secrets and unnecessary personal data before calling Reqall. The server
+silently replaces detected credentials and personal data (such as email, phone
+and IP addresses) with typed placeholders such as `[redacted:github_token]`.
+Other long random-looking strings, including generated IDs and base64 blobs,
+can become `[redacted:high_entropy]`; file paths are left alone. The record is
+still saved and searchable. Describe the finding without relying on the value.
+On readback, verify the remaining evidence and links; never resend, reword or
+encode the value to get it stored.
 
 ## Pitfalls
 

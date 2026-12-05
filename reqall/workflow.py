@@ -57,7 +57,7 @@ def _is_commitment(st, record):
             or (record['kind'] == 'arch' and record.get('status') != 'resolved'))
 
 
-def track_result(sid, tool_name, args, result):
+def track_result(sid, tool_name, args, result, *, call_id=None):
     action = args.get('action') if tool_name == 'reqall' else tool_name.lower().removeprefix('mcp__reqall__')
     if action == 'upsert_project':
         request = args.get('arguments') if tool_name == 'reqall' else args
@@ -113,7 +113,11 @@ def track_result(sid, tool_name, args, result):
         if record['id'] not in ids:
             ids.append(record['id'])
         if key == 'outcome_records':
-            st.setdefault('outcome_revisions', {})[str(record['id'])] = int(st.get('work_revision', 0))
+            revision = int(st.get('work_revision', 0))
+            if call_id:
+                # A lost/evicted pre-hook cannot establish what this write covers.
+                revision = st.get('write_starts', {}).pop(call_id, -1)
+            st.setdefault('outcome_revisions', {})[str(record['id'])] = revision
         if key == 'written_intents':
             st['dirty'] = True
             st['work_revision'] = int(st.get('work_revision', 0)) + 1
@@ -176,6 +180,9 @@ def _acknowledge(sid, args, st):
             or current.get('project_id') != st.get('project_id')
             or current.get('project_name') != st.get('project_name')):
             return
+        current['acknowledged_turn_paths'] = list(dict.fromkeys(
+            current.get('acknowledged_turn_paths', []) + current.get('touched_paths', [])))[-80:]
+        current.pop('documenter_record_ids', None)
         current.update(dirty=False, touched_paths=[], selected_intents=[], written_intents=[],
                        outcome_records=[], outcome_revisions={}, delegate_activity=False, acknowledged_record_ids=ids,
                        acknowledged_revision=revision)

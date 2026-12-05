@@ -54,11 +54,16 @@ intent with real links, and its kind/status are checked again at readback.
    exact returned `session_id` and `work_revision` for this persistence batch,
    plus work evidence and selected intents. The revision identifies the work being
    documented; do not replace it with a later revision just to pass acknowledgement.
+   If the snapshot has no pending work and there is no new substantive finding,
+   stop without a write. A reminder alone is not new work.
 2. **Use the selected project.** Use the authoritative binding from the snapshot,
    following Project routing below. Do not re-derive a name during persistence.
 3. **Reconcile actual outcomes.** Account for every meaningful item in the snapshot:
    changed files, executed commands, findings, decisions, tests, subagent results,
    and follow-ups. Distinguish completed work from plans and failed attempts.
+   Read back IDs supplied by a documenter or another session before creating
+   anything. Its report covers at most the work it was given; check later
+   changes separately. A handoff is not Hermes acknowledgement.
    Search conceptually and read candidate records; update an existing matching
    record (`id`) instead of duplicating. Do not resolve intent until its acceptance
    criteria are verified. If new scope requires selecting or writing intent now,
@@ -75,13 +80,13 @@ intent with real links, and its kind/status are checked again at readback.
    means partial failure. A saved record is not proof that its links saved.
    **Duplicate check.** Creating a record (`upsert_record` without `id`) never
    overwrites another one. If the result is `action: deduplicated`, the identical
-   record already exists: treat it as saved. If the call fails with
+   record already exists: use the returned ID and verify the record and links;
+   do not create another copy. If the call fails with
    `error.code: duplicate_candidate`, **nothing was saved and no links were applied**;
    `error.candidates` lists look-alike records in the same project and kind (`id`,
-   `title`, `status`, `similarity`, `written_by_this_session`, `excerpt`). Read
-   them, then resend: with the candidate's `id` when it is the same item, using a
-   body that keeps what it already says and adds what is new (`get_record` first
-   when the excerpt is not enough); or with `allow_duplicate: true` when yours is a
+   `title`, `status`, `similarity`, `written_by_this_session`, `excerpt`). Fetch
+   the full candidate with `get_record` before updating it. For the same item,
+   use its `id`, preserving existing facts and adding only what is new; use `allow_duplicate: true` only for a
    different item that only shares the topic. Never stop at the error, and never
    use `allow_duplicate` just to get past it. Omit `allow_duplicate` when the tool
    schema does not list it (older server).
@@ -152,6 +157,17 @@ invalid/nonancestor configured roots without marker fallback. Root equality give
 no relative identity. Keep every relative segment. Explicit names are preserved,
 not subjected to new metadata validation. Never migrate records or touch profiles.
 Use `upsert_project` with the exact binding only when needed to obtain `project_id`.
+
+## Automatic redaction
+
+Omit secrets and unnecessary personal data before calling Reqall. The server
+silently replaces detected credentials and personal data (such as email, phone
+and IP addresses) with typed placeholders such as `[redacted:github_token]`.
+Other long random-looking strings, including generated IDs and base64 blobs,
+can become `[redacted:high_entropy]`; file paths are left alone. The record is
+still saved and searchable. Describe the finding without relying on the value.
+On readback, verify the remaining evidence and links; never resend, reword or
+encode the value to get it stored.
 
 ## Pitfalls
 

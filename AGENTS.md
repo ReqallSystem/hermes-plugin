@@ -3,7 +3,10 @@
 For non-trivial work: recall relevant context, record substantial agreed intent,
 perform the work, then persist and verify outcomes. Respect an explicit read-only
 or no-service-writes request; report deferred persistence rather than violating it.
-Skip trivial questions and formatting-only work. Never persist credentials.
+Skip trivial questions and formatting-only work. Omit credentials and unnecessary
+personal data before sending. Server redaction is silent: `[redacted:github_token]`
+and `[redacted:high_entropy]` on readback are expected, not failed writes. Verify
+what the record documents; never retry or disguise a value to defeat redaction.
 
 ## Tools and skills
 
@@ -68,7 +71,10 @@ Select an existing same-project commitment explicitly using `reqall_session
 2. Save durable outcomes using `upsert_record`. A create never overwrites: a
    look-alike in the same project and kind fails with `error.code:
    duplicate_candidate` and saves nothing, links included. Read `error.candidates`
-   and resend with that `id` (same item) or `allow_duplicate: true` (different item). Prefer inline `links` with explicit
+   and fetch the full matching record before merging new evidence by `id`. Use
+   `allow_duplicate: true` only for a genuinely different item. For `action:
+   deduplicated`, verify the returned ID and links instead of creating again.
+   Prefer inline `links` with explicit
    `target_id`, `target_table`, `relationship`, and `direction`. Fulfilled intent is
    covered by an outcome that `implements` it; remaining work by an open gap todo
    that `blocks` it. Do not fabricate coverage or links merely to clear a gate.
@@ -87,6 +93,11 @@ Select an existing same-project commitment explicitly using `reqall_session
    document the additional work and re-upsert the outcome in the current batch.
 6. If verification, links, or recovery fail, keep work pending and report the gap.
    A successful transport response or record write alone is not proof of completion.
+
+A Claude documenter handoff is a list of leads, not a Hermes acknowledgement.
+Read back reported IDs and edges before writing, and account separately for work
+performed after delegation. If nothing is pending and there is no new finding,
+stop without creating a record merely to satisfy a reminder.
 
 Prefer `issue`, `todo`, `spec`, `arch`, `test`, or `info`; `work` is an ephemeral log.
 SLEEP retains `work_review`, `promote`, and `discard` plus its other operations.

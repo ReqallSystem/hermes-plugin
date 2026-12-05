@@ -1,5 +1,5 @@
 name: reqall
-version: 2026.11.1
+version: 2026.12.5
 description: >
   Reqall project memory for Hermes — turn-start recall, project change
   subscriptions, agreed intent, inline record links, verified persistence
@@ -43,6 +43,8 @@ provides_hooks:
   - pre_tool_call
   - post_tool_call
   - pre_verify
+  - subagent_start
+  - subagent_stop
   - on_session_end
   - on_session_finalize
 provides_commands:
