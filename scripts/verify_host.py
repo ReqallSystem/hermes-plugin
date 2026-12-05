@@ -65,6 +65,18 @@ with tempfile.TemporaryDirectory(prefix='reqall-host-') as home:
                                       result=json.dumps({'success': True}), session_id=sid)
             assert pkg.state.load(sid)['dirty']
             assert pkg.state.load(sid)['touched_paths'] == ['a.py']
+            # Exercise the installed Hermes multi-file editor and dispatcher, not
+            # only a hand-built approximation of a successful tool response.
+            from tools.file_tools import patch_tool
+            paths = [Path(home) / name for name in ('first.txt', 'second.txt')]
+            payload = '*** Begin Patch\n' + ''.join(
+                f'*** Add File: {p}\n+edited\n' for p in paths) + '*** End Patch'
+            args = {'mode': 'patch', 'patch': payload}
+            result = patch_tool(mode='patch', patch=payload, task_id='edit-evidence', session_id='edit-evidence')
+            assert all(p.read_text().strip() == 'edited' for p in paths), result
+            _emit_post_tool_call_hook(function_name='patch', function_args=args,
+                                      result=result, session_id='edit-evidence')
+            assert set(pkg.state.load('edit-evidence')['touched_paths']) == set(map(str, paths))
             # Exercise real host error-status dispatch after an actual partial write.
             marker = Path(home) / 'partial.txt'
             command = [sys.executable, '-c',

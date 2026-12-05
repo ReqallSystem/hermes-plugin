@@ -113,15 +113,14 @@ def _save_path(session_id, state, path):
     return state
 
 
-def mark_dirty(session_id: str, path: Optional[str] = None) -> Dict[str, Any]:
+def mark_dirty(session_id: str, path: Optional[str] = None, *, paths=(), activity=None) -> Dict[str, Any]:
     def mutate(st):
         st["dirty"] = True
         st["work_revision"] = int(st.get("work_revision") or 0) + 1
-        if path:
-            paths = list(st.get("touched_paths") or [])
-            if path not in paths:
-                paths.append(path)
-            st["touched_paths"] = paths[-40:]
+        if activity and activity not in st.setdefault('activities', []):
+            st['activities'].append(activity)
+        st['touched_paths'] = list(dict.fromkeys([*st.get('touched_paths', []),
+                                                  *([path] if path else []), *paths]))
     return update(session_id, mutate)
 
 
@@ -129,6 +128,7 @@ def clear_dirty(session_id: str) -> None:
     def mutate(st):
         st["dirty"] = False
         st["touched_paths"] = []
+        st['activities'] = []
         st["persist_nudge_sent"] = False
         st["last_persist_nudge_at"] = time.time()
     update(session_id, mutate)

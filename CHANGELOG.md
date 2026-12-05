@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Track all files reported by Hermes edits, retain verified same-turn path
+  coverage, and record terminal activity without storing commands or output.
+- Resolve one exact `@reqall:ID` in a scoped user turn without search, project
+  creation, autocomplete, or selecting intent.
+
 ## 2026.12.5
 
 - Use Hermes's session directory for project routing when the event omits it.

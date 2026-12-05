@@ -126,6 +126,14 @@ Skills: `reqall-context`, **`reqall-intend`**, `reqall-document`, `reqall-persis
 `reqall-triage`, `reqall-review`, `reqall-sleep`. Qualified `skill_view` name example:
 `reqall:reqall-intend`. Slash skill loaders include `/reqall intend` and `/reqall persist`.
 
+To reference one exact record, send `@reqall:42` or a plain line such as
+`Compare this change with @reqall:42`. Keep punctuation outside the token.
+There is no autocomplete or intent selection. The plugin checks the current
+local profile, active turn and existing project binding before returning a
+bounded excerpt as untrusted data. Missing scope or credentials, a different
+project, multiple references or attached content produce no excerpt. This runs
+at turn start because Hermes's reference picker strips quotes and punctuation.
+
 `/reqall review` (no arguments) queues a read-only review in the invoking chat
 when Hermes supplies a session key and permits message injection. It never
 changes injection permissions. On refusal, including in the classic CLI, it
@@ -218,8 +226,13 @@ so Hermes can surface its `Documented: #ID` lines as lookup hints. Always
 read them and their links; reconcile the parent’s snapshot, including later
 edits, through `reqall_session`. Do not write a second record for the handoff.
 
-Failed/blocked tool attempts are not completed work. Shell compounds and redirects
-are classified conservatively. Hooks fail open on errors without claiming success.
+File-edit evidence comes from the paths Hermes reports, including every file in a
+multi-file patch. Relative paths use the invoking session directory when available.
+A verified acknowledgment covers those paths until a new edit is observed.
+Executed terminal activity is recorded by tool name, not by command or output;
+this change does not erase command text already stored by older versions.
+Blocked attempts are not work; a failure that reports a partial write still counts.
+Shell compounds and redirects are classified conservatively. Hooks fail open on errors.
 SLEEP retains `work_review`, `promote`, and `discard`, alongside consolidation,
 splitting, compaction and crosslinks. Destructive and sharing operations require
 an explicit user request. Never persist credentials or unrelated private data.

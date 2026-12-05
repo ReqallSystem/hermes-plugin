@@ -181,9 +181,9 @@ def _acknowledge(sid, args, st):
             or current.get('project_name') != st.get('project_name')):
             return
         current['acknowledged_turn_paths'] = list(dict.fromkeys(
-            current.get('acknowledged_turn_paths', []) + current.get('touched_paths', [])))[-80:]
+            current.get('acknowledged_turn_paths', []) + current.get('touched_paths', [])))
         current.pop('documenter_record_ids', None)
-        current.update(dirty=False, touched_paths=[], selected_intents=[], written_intents=[],
+        current.update(dirty=False, persist_nudge_sent=False, touched_paths=[], activities=[], selected_intents=[], written_intents=[],
                        outcome_records=[], outcome_revisions={}, delegate_activity=False, acknowledged_record_ids=ids,
                        acknowledged_revision=revision)
         cleared.append(True)

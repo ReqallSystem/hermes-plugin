@@ -25,16 +25,21 @@ def _session_id(**kwargs: Any) -> Optional[str]:
     return str(value) if value else None
 
 
-def bind_session_project(*, cwd=None, workdir=None, host_context=None, prompt='', selected=None, **_):
-    directory = cwd or workdir
-    if not directory:
-        # Read at invocation, not registration: gateways multiplex many sessions.
-        try:
-            accessor = getattr(host_context, 'session_cwd', None)
-            value = accessor() if callable(accessor) else None
-            directory = value if isinstance(value, str) and os.path.isabs(value) else None
-        except Exception:
-            logger.debug('Hermes session cwd unavailable', exc_info=True)
+def _invoking_cwd(*, cwd=None, workdir=None, host_context=None, **_):
+    for directory in (cwd, workdir):
+        if isinstance(directory, (str, os.PathLike)) and os.path.isabs(directory):
+            return os.fspath(directory)
+    try:
+        accessor = getattr(host_context, 'session_cwd', None)
+        value = accessor() if callable(accessor) else None
+        return value if isinstance(value, str) and os.path.isabs(value) else None
+    except Exception:
+        logger.debug('Hermes session cwd unavailable', exc_info=True)
+        return None
+
+
+def bind_session_project(*, prompt='', selected=None, **kwargs):
+    directory = _invoking_cwd(**kwargs)
     if directory:
         return bind_project(cwd=directory, prompt=prompt, selected=selected)
     # bind_project(None) would inspect the shared gateway process directory.
@@ -60,11 +65,49 @@ def is_nontrivial_prompt(prompt: str) -> bool:
     return not is_trivial_prompt(prompt) and bool(CODING_HINT.search(prompt))
 
 
-def _tool_path(tool_name: str, args: Dict[str, Any]) -> str:
-    for key in ('path', 'file_path', 'workdir'):
-        if isinstance(args.get(key), str) and args[key].strip():
-            return args[key].strip()
-    return str(args.get('command') or '')[:200] if tool_name == 'terminal' else ''
+def _paths(values, cwd):
+    # Lexical normalization also works for deleted entries and remote filesystems.
+    return list(dict.fromkeys(os.path.normpath(os.path.join(cwd or '', value))
+                              for value in values if isinstance(value, str) and value.strip()))
+
+
+def _file_edit(tool_name, args, result, status, cwd):
+    """None means no edit; an empty list means a mutation with unknown paths."""
+    success = _successful(result, status)
+    if isinstance(result, str):
+        try:
+            result = json.loads(result)
+        except ValueError:
+            result = {}
+    result = result if isinstance(result, dict) else {}
+    if result.get('no_change') is True or str(status).lower() in {'blocked', 'denied', 'cancelled', 'unexecuted', 'disabled'}:
+        return None
+    body = args.get('patch') if tool_name == 'patch' and args.get('mode') == 'patch' else None
+    declared = []
+    moves = {}
+    if isinstance(body, str):
+        for line in body.splitlines():
+            header = re.fullmatch(r'\*\*\*\s*(Update|Add|Delete|Move)\s+File:\s*(.+)', line)
+            if header:
+                kind, path = header.groups()
+                if kind == 'Move' and '->' in path:
+                    pair = [s.strip() for s in path.split('->', 1)]
+                    declared.extend(pair)
+                    moves[' -> '.join(pair)] = pair
+                    moves[' -> '.join(_paths(pair, cwd))] = pair
+                else:
+                    declared.append(path.strip())
+    reported = []
+    for key in ('files_modified', 'files_created', 'files_deleted'):
+        for path in result[key] if isinstance(result.get(key), list) else ():
+            if isinstance(path, str):
+                reported.extend(moves.get(path, [path]) if key == 'files_modified' else [path])
+    if not success:
+        # Validation failures have no writes. A V4A apply failure, however,
+        # returns the operations already landed; never use its requested paths.
+        return (_paths(reported, cwd) or None) if tool_name == 'patch' else None
+    return (_paths(reported + [result.get('resolved_path')], cwd)
+            or _paths(declared or [args.get('path'), args.get('file_path')], cwd))
 
 
 def _is_mutating(tool_name: str, args: Dict[str, Any]) -> bool:
@@ -153,7 +196,7 @@ def _bind(st: Dict[str, Any], prompt: str = '', **kwargs: Any):
         # IDs are scoped to their binding; never reconcile old-project intent here.
         defaults = dict(consulted_records=[], selected_intents=[], written_intents=[],
                         outcome_records=[], outcome_revisions={}, pending_write_failures=[], dirty=False,
-                        touched_paths=[], delegate_activity=False, documenter_record_ids=[])
+                        touched_paths=[], activities=[], delegate_activity=False, documenter_record_ids=[])
         buckets = st.setdefault('project_workflows', {})
         old = st.get('project_name')
         if old:
@@ -233,7 +276,8 @@ def subagent_stop(parent_session_id=None, child_session_id=None, child_status=No
 def _persist_nudge(st: Dict[str, Any]) -> str:
     project, source = st.get('project_name'), st.get('project_source', 'unbound')
     paths = ', '.join(st.get('touched_paths', [])[:8])
-    hints = ''
+    activities = ', '.join(st.get('activities', []))
+    hints = f' Observed activity: {activities}.' if activities else ''
     if any(r.get('documenter') and r.get('project') == project and
            0 <= time.time() - r.get('at', 0) < 300 for r in st.get('child_runs', {}).values()):
         hints += ' A documenter is in progress for its launch snapshot; coordinate before writing the same work.'
@@ -298,6 +342,14 @@ def _subscription_updates(sid: str, st: Dict[str, Any]) -> Optional[str]:
 def pre_llm_call(**kwargs: Any) -> Optional[Dict[str, str]]:
     try:
         from .review import REVIEW_REQUEST
+        # Don't bootstrap, search, poll, select intent or update the session on a lookup.
+        # The permissive message helper is ONLY an intent-to-reference detector;
+        # the resolver validates the original typed field without stripping/coercion.
+        if '@reqall:' in _user_message(**kwargs):
+            from .references import read_exact
+            text = read_exact(kwargs.get('user_message'), ctx=kwargs.get('host_context'),
+                              session_id=kwargs.get('session_id'), turn_id=kwargs.get('turn_id'))
+            return {'context': text} if text else None
         sid = _session_id(**kwargs)
         if not sid:
             return None
@@ -380,11 +432,15 @@ def post_tool_call(tool_name: str = '', args: Optional[Dict] = None,
                             and client.normalize_result(result).get('record_saved'))
             if _successful({}, status) or partial_save:
                 track_result(sid, tool_name, args, result, call_id=kwargs.get('tool_call_id'))
+        elif tool_name in {'patch', 'write_file'}:
+            paths = _file_edit(tool_name, args, result, kwargs.get('status'), _invoking_cwd(**kwargs))
+            if paths is not None:
+                state.mark_dirty(sid, paths=paths, activity=None if paths else tool_name)
         elif _is_mutating(tool_name, args) and _mutation_observed(tool_name, result, kwargs.get('status')):
             if (tool_name == 'terminal' and _successful(result, kwargs.get('status'))
                     and _bookkeeping_only(str(args.get('command') or ''))):
                 return
-            state.mark_dirty(sid, _tool_path(tool_name, args) or tool_name)
+            state.mark_dirty(sid, activity=tool_name)
     except Exception:
         logger.exception('reqall tool tracking failed (fail-open)')
 
@@ -392,18 +448,21 @@ def post_tool_call(tool_name: str = '', args: Optional[Dict] = None,
 def pre_verify(**kwargs: Any) -> Optional[Dict[str, str]]:
     try:
         sid = _session_id(**kwargs)
-        if not sid or kwargs.get('attempt', 0) != 0:
+        if not sid:
             return None
         sent = []
         def gate(st):
-            if st.get('readonly_review_turn') or st.get('persist_nudge_sent'):
+            if st.get('readonly_review_turn'):
                 return
-            changed = [p for p in kwargs.get('changed_paths') or [] if isinstance(p, str)
-                       and p not in st.get('acknowledged_turn_paths', [])]
-            if changed and not st.get('dirty'):
+            known = set(st.get('acknowledged_turn_paths', [])) | set(st.get('touched_paths', []))
+            changed = [p for p in _paths(kwargs.get('changed_paths') or [], _invoking_cwd(**kwargs))
+                       if p not in known]
+            if changed:
                 st['dirty'] = True
                 st['work_revision'] = int(st.get('work_revision', 0)) + 1
-                st['touched_paths'] = list(dict.fromkeys(p for p in changed if isinstance(p, str)))[:40]
+                st.setdefault('touched_paths', []).extend(changed)
+            if kwargs.get('attempt', 0) != 0 or st.get('persist_nudge_sent'):
+                return
             if not (st.get('dirty') or st.get('selected_intents') or st.get('written_intents')):
                 return
             st['persist_nudge_sent'] = True
