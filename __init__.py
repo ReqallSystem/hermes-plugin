@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+from functools import partial
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -11,6 +12,7 @@ from .reqall import client, state
 from .reqall.config import api_key, api_key_source, api_url, load_plugin_settings, plugin_settings
 from .reqall.homes import format_install_hint, missing_enabled_homes
 from .reqall.hooks import (
+    bind_session_project as bind_project,
     on_session_end,
     on_session_finalize,
     on_session_start,
@@ -23,7 +25,7 @@ from .reqall.hooks import (
 )
 from .reqall.install import ensure_installs
 from .reqall.mcp_status import probe_mcp_host
-from .reqall.project import ProjectBinding, bind_project
+from .reqall.project import ProjectBinding
 
 logger = logging.getLogger(__name__)
 PLUGIN_ROOT = Path(__file__).resolve().parent
@@ -67,8 +69,8 @@ REQALL_ACTIONS = (
 
 
 def register(ctx) -> None:
-    ctx.register_hook("on_session_start", on_session_start)
-    ctx.register_hook("pre_llm_call", pre_llm_call)
+    ctx.register_hook("on_session_start", partial(on_session_start, host_context=ctx))
+    ctx.register_hook("pre_llm_call", partial(pre_llm_call, host_context=ctx))
     ctx.register_hook("pre_tool_call", pre_tool_call)
     ctx.register_hook("post_tool_call", post_tool_call)
     ctx.register_hook("pre_verify", pre_verify)
@@ -117,7 +119,7 @@ def register(ctx) -> None:
                 },
             },
         },
-        handler=_handle_status,
+        handler=partial(_handle_status, host_context=ctx),
         description="Reqall auth/project/session/MCP/profile-install status",
         emoji="🧠",
     )
@@ -233,11 +235,16 @@ def register(ctx) -> None:
         emoji="🧠",
     )
 
+    # Hermes supplies the route only to handlers that declare session_key.
+    # Capture this registration's context, not a process-wide last-loaded one.
+    def command(raw_args: str, *, session_key: Optional[str] = None, session_id: Optional[str] = None) -> str:
+        return _slash_reqall(raw_args, ctx=ctx, session_key=session_key, session_id=session_id)
+
     ctx.register_command(
         name="reqall",
-        handler=_slash_reqall,
+        handler=command,
         description=(
-            "Reqall memory: status | check | context | intend | persist | sleep | "
+            "Reqall memory: status | check | context | intend | persist | review (read-only) | sleep | "
             "ensure-install"
         ),
         args_hint=(
@@ -341,7 +348,8 @@ def _handle_status(args: dict, **kwargs) -> str:
         binding = ProjectBinding(session["project_name"], session.get("project_source", "session"),
                                  bool(session.get("project_safe_to_upsert")))
     else:
-        binding = bind_project(cwd=cwd if isinstance(cwd, str) else None)
+        binding = bind_project(cwd=cwd if isinstance(cwd, str) and cwd else kwargs.get('cwd'),
+                               workdir=kwargs.get('workdir'), host_context=kwargs.get('host_context'))
     project = binding.name or ""
     key = api_key()
     mcp = probe_mcp_host()
@@ -439,17 +447,17 @@ def _handle_reqall_action(args: dict, **kwargs) -> str:
     return json.dumps(result, indent=2, default=str)
 
 
-def _slash_reqall(raw_args: str) -> str:
+def _slash_reqall(raw_args: str, *, ctx=None, session_key: Optional[str] = None, session_id: Optional[str] = None) -> str:
     text = (raw_args or "").strip()
     parts = text.split(None, 1)
     verb = (parts[0] if parts else "status").lower()
     rest = parts[1].strip() if len(parts) > 1 else ""
     if verb in {"", "status", "info"}:
-        return _handle_status({"check_auth": False})
+        return _handle_status({"check_auth": False}, host_context=ctx, session_id=session_id)
     if verb in {"ping", "check"}:
-        return _handle_status({"check_auth": True})
+        return _handle_status({"check_auth": True}, host_context=ctx, session_id=session_id)
     if verb in {"ensure-install", "ensure_install", "sync-profiles"}:
-        return _handle_status({"ensure_install": True})
+        return _handle_status({"ensure_install": True}, host_context=ctx, session_id=session_id)
     if verb == "clear-dirty":
         return (
             "Unsafe clear-dirty is retired. Use reqall_session action=acknowledge "
@@ -464,13 +472,34 @@ def _slash_reqall(raw_args: str) -> str:
                 default=str,
             )
         return json.dumps(client.mcp_call("list_prompts", {}), indent=2, default=str)
+    if verb == "review":
+        from .reqall.review import REVIEW_REQUEST
+
+        if rest:
+            return "Usage: /reqall review (no arguments; reviews this session's project)."
+        fallback = (
+            "No read-only review was queued. This requires a session-addressed Hermes "
+            "injector and permission (plugins.entries.reqall.allow_gateway_injection). "
+            "To run manually in this chat, send:\n\n" + REVIEW_REQUEST
+        )
+        if ctx is None or not isinstance(session_key, str) or not session_key.strip():
+            return fallback
+        try:
+            # A classic REPL accepts even foreign keys into its own input queue.
+            # Never hand it a key: the public API cannot verify the queue's owner.
+            if ctx.session_surface() != "cli" and ctx.inject_message(
+                REVIEW_REQUEST, role="user", session_key=session_key
+            ) is True:
+                return "Read-only Reqall review queued in this session."
+        except Exception:
+            logger.debug("reqall review injection unavailable", exc_info=True)
+        return fallback
     skill_verbs = {
         "context": "reqall-context",
         "intend": "reqall-intend",
         "persist": "reqall-persist",
         "document": "reqall-document",
         "triage": "reqall-triage",
-        "review": "reqall-review",
         "sleep": "reqall-sleep",
     }
     if verb in skill_verbs:

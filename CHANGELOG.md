@@ -2,6 +2,10 @@
 
 ## 2026.12.5
 
+- Use Hermes's session directory for project routing when the event omits it.
+- `/reqall review` can queue a read-only report in the invoking chat; missing
+  routing or permission falls back to a manual request rather than another chat.
+
 - Track delegated results at child completion rather than treating every delegate
   control call as work. Documenter receipts suggest IDs to verify, never proof
   that the parent session is reconciled.

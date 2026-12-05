@@ -10,6 +10,12 @@ description: Review open records and verify agreed updates.
 The user wants to review, prioritize, or update open project records interactively.
 Do not turn a general question into unsolicited record mutations.
 
+An executable `/reqall review` requests a **read-only report**. For that turn,
+do not create a missing project, change records or links, select intent, or
+acknowledge pending work. If status has no project ID, look up the exact bound
+name read-only; report an absent project rather than initializing it. Offer
+proposed changes separately for the user to consider.
+
 ## Project and tools
 
 Prefer plugin `reqall` (`action` + `arguments`); host tools are `mcp__reqall__*`

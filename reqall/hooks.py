@@ -7,12 +7,14 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import time
 from typing import Any, Dict, Optional
 
 from . import client, state
-from .project import bind_project, conceptual_query, extract_project_hint
+from .config import project_name_override
+from .project import ProjectBinding, bind_project, conceptual_query, extract_project_hint, machine_project_name
 
 logger = logging.getLogger(__name__)
 CODING_HINT = re.compile(r'\b(implement|update|change|edit|fix|debug|bug|refactor|migrat|architect|design|create|add|remove|test|build|review|audit|inspect|assess|examine|research|analy[sz]e|investigate|diagnose|release|deploy|document|wire|hook|plugin|persist|sleep)\w*\b', re.I)
@@ -23,8 +25,26 @@ def _session_id(**kwargs: Any) -> Optional[str]:
     return str(value) if value else None
 
 
-def _cwd(**kwargs: Any) -> Optional[str]:
-    return kwargs.get('cwd') or kwargs.get('workdir')
+def bind_session_project(*, cwd=None, workdir=None, host_context=None, prompt='', selected=None, **_):
+    directory = cwd or workdir
+    if not directory:
+        # Read at invocation, not registration: gateways multiplex many sessions.
+        try:
+            accessor = getattr(host_context, 'session_cwd', None)
+            value = accessor() if callable(accessor) else None
+            directory = value if isinstance(value, str) and os.path.isabs(value) else None
+        except Exception:
+            logger.debug('Hermes session cwd unavailable', exc_info=True)
+    if directory:
+        return bind_project(cwd=directory, prompt=prompt, selected=selected)
+    # bind_project(None) would inspect the shared gateway process directory.
+    override = project_name_override()
+    if override:
+        return ProjectBinding(override, 'override', True)
+    hint = extract_project_hint(prompt) or selected
+    if hint:
+        return ProjectBinding(hint, 'prompt', True)
+    return ProjectBinding(machine_project_name(), 'machine', True)
 
 
 def _user_message(**kwargs: Any) -> str:
@@ -122,7 +142,7 @@ def _bind(st: Dict[str, Any], prompt: str = '', **kwargs: Any):
                 or (st.get('project_name') if st.get('project_source') == 'prompt' else None))
     if selected:
         st['prompt_project_name'] = selected
-    binding = bind_project(cwd=_cwd(**kwargs), prompt=prompt, selected=selected)
+    binding = bind_session_project(prompt=prompt, selected=selected, **kwargs)
     if st.get('project_name') != binding.name:
         st.pop('acknowledged_turn_paths', None)
         st['project_id'] = None
@@ -277,6 +297,7 @@ def _subscription_updates(sid: str, st: Dict[str, Any]) -> Optional[str]:
 
 def pre_llm_call(**kwargs: Any) -> Optional[Dict[str, str]]:
     try:
+        from .review import REVIEW_REQUEST
         sid = _session_id(**kwargs)
         if not sid:
             return None
@@ -286,11 +307,16 @@ def pre_llm_call(**kwargs: Any) -> Optional[Dict[str, str]]:
             bindings.append(_bind(st, prompt=prompt, **kwargs))
             _ensure_origin(st, sid)
             st.update(last_user_prompt=prompt[:500], persist_nudge_sent=False)
+            st['readonly_review_turn'] = prompt == REVIEW_REQUEST
             st.pop('acknowledged_turn_paths', None)
             st.pop('last_pre_edit_note', None)
             st.pop('pending_doc_nudge', None)
         st = state.update(sid, begin)
         binding = bindings[0]
+        if st.get('readonly_review_turn'):
+            # Review must not bootstrap a project, advance a subscription cursor,
+            # or invite the agent to persist unrelated pending work.
+            return {'context': f'[reqall] Read-only review. Bound project: {binding.name}; session_id={sid}.'}
         chunks = []
         if is_nontrivial_prompt(prompt):
             if binding.safe_to_upsert and binding.name:
@@ -370,7 +396,7 @@ def pre_verify(**kwargs: Any) -> Optional[Dict[str, str]]:
             return None
         sent = []
         def gate(st):
-            if st.get('persist_nudge_sent'):
+            if st.get('readonly_review_turn') or st.get('persist_nudge_sent'):
                 return
             changed = [p for p in kwargs.get('changed_paths') or [] if isinstance(p, str)
                        and p not in st.get('acknowledged_turn_paths', [])]

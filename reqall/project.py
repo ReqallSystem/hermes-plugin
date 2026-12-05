@@ -349,7 +349,7 @@ def _package_name(root: Path, boundary: Optional[Path] = None) -> Optional[str]:
         if pkg.is_file():
             try:
                 data = json.loads(_read_metadata(pkg, boundary))
-            except (OSError, json.JSONDecodeError, TypeError):
+            except (OSError, json.JSONDecodeError, TypeError, RecursionError):
                 data = None
             if isinstance(data, dict):
                 raw = data.get("name")

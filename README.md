@@ -126,6 +126,16 @@ Skills: `reqall-context`, **`reqall-intend`**, `reqall-document`, `reqall-persis
 `reqall-triage`, `reqall-review`, `reqall-sleep`. Qualified `skill_view` name example:
 `reqall:reqall-intend`. Slash skill loaders include `/reqall intend` and `/reqall persist`.
 
+`/reqall review` (no arguments) queues a read-only review in the invoking chat
+when Hermes supplies a session key and permits message injection. It never
+changes injection permissions. On refusal, including in the classic CLI, it
+prints a request you can send in the same chat instead. Queued does not mean
+completed. The review skips automatic project creation and subscription polling.
+
+When a hook supplies no working directory, the plugin asks Hermes for the
+invoking session's directory. If none is available it honors explicit project
+selection or falls back to the machine project, not the gateway's checkout.
+
 `reqall-intend` records only substantial agreed scope, with acceptance criteria and
 non-goals. Search and reuse existing specs first. A spec merely consulted for
 background is not a commitment. Select existing agreed intent explicitly with
