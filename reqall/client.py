@@ -29,6 +29,7 @@ EVENT_WRITE_TOOLS = frozenset(
     }
 )
 _session_id_tools: Optional[frozenset] = None
+_schemas: Dict[str, Dict[str, dict]] = {}
 
 
 def valid_origin_label(value: Any) -> bool:
@@ -47,6 +48,7 @@ def origin_label(session_id: str) -> str:
 def reset_session_id_schema_cache() -> None:
     global _session_id_tools
     _session_id_tools = None
+    _schemas.clear()
 
 
 def set_session_id_tools(names: Optional[Any]) -> None:
@@ -214,40 +216,72 @@ def mcp_call(
     env: Optional[Dict[str, str]] = None,
     timeout: float = TIMEOUT_S,
 ) -> Dict[str, Any]:
-    return mcp_rpc(
+    args = dict(arguments or {})
+    warning = None
+    if tool_name == "search":
+        props = _tool_properties(env).get(tool_name, {})
+        if "include_body" in props:
+            args.setdefault("include_body", True)
+        else:
+            args.pop("include_body", None)
+        if args.get("include_body") and "max_body_chars" in props:
+            args.setdefault("max_body_chars", 2000)
+        else:
+            args.pop("max_body_chars", None)
+        if "status" in args and "status" not in props:
+            args.pop("status")
+            warning = "Search status filter unavailable; check each hit's status before use."
+    elif tool_name == "impact":
+        direction = _tool_properties(env).get(tool_name, {}).get("direction")
+        requested = args.get("direction", "semantic")
+        if isinstance(direction, dict) and requested in direction.get("enum", []):
+            args["direction"] = requested
+        else:
+            args.pop("direction", None)
+            warning = "Requested impact direction unavailable; using server default. Inspect list_links too."
+    elif tool_name == "check_project" or (tool_name == "upsert_record" and "project_name" in args):
+        props = _tool_properties(env).get(tool_name)
+        if tool_name == "check_project" and props is None:
+            return {"ok": False, "error": "check_project_unavailable"}
+        if "project_name" in args and "project_name" not in (props or {}):
+            # Dropping a name could turn a guarded update into a cross-project move.
+            return {"ok": False, "error": "project_name_unsupported",
+                    "detail": "Verify the target and retry with project_id only."}
+    result = mcp_rpc(
         "tools/call",
-        {"name": tool_name, "arguments": arguments or {}},
+        {"name": tool_name, "arguments": args},
         env=env,
         timeout=timeout,
     )
+    return {**result, "warning": warning} if warning else result
+
+
+def _tool_properties(env=None) -> Dict[str, dict]:
+    """Share successful discovery across reads and writes, not across endpoints."""
+    endpoint = api_url(env)
+    if endpoint in _schemas:
+        return _schemas[endpoint]
+    listed = mcp_rpc("tools/list", {}, env=env, timeout=6.0)
+    data = listed.get("data")
+    tools = data.get("tools") if isinstance(data, dict) else data
+    if not listed.get("ok") or not isinstance(tools, list):
+        return {}  # Retry transient failures on the next call.
+    schemas = {}
+    for tool in tools:
+        if not isinstance(tool, dict) or not isinstance(tool.get("name"), str):
+            continue
+        schema = tool.get("inputSchema") or tool.get("input_schema")
+        props = schema.get("properties") if isinstance(schema, dict) else None
+        if isinstance(props, dict):
+            schemas[tool["name"]] = props
+    _schemas[endpoint] = schemas
+    return schemas
 
 
 def tools_with_session_id(env=None) -> frozenset:
-    """Discover write tools that accept session_id; empty on older servers."""
-    global _session_id_tools
     if _session_id_tools is not None:
         return _session_id_tools
-    listed = mcp_rpc("tools/list", {}, env=env, timeout=6.0)
-    if not listed.get("ok"):
-        # Fail open for this write, but retry discovery on the next one.
-        return frozenset()
-    names: set = set()
-    if listed.get("ok"):
-        data = listed.get("data")
-        tools = []
-        if isinstance(data, dict):
-            tools = data.get("tools") or []
-        elif isinstance(data, list):
-            tools = data
-        for tool in tools:
-            if not isinstance(tool, dict):
-                continue
-            schema = tool.get("inputSchema") or tool.get("input_schema") or {}
-            props = schema.get("properties") if isinstance(schema, dict) else {}
-            if isinstance(props, dict) and "session_id" in props and tool.get("name"):
-                names.add(str(tool["name"]))
-    _session_id_tools = frozenset(names)
-    return _session_id_tools
+    return frozenset(name for name, props in _tool_properties(env).items() if "session_id" in props)
 
 
 def with_origin_session(tool_name: str, arguments: Optional[Dict[str, Any]], origin: Any, env=None) -> Dict[str, Any]:
@@ -405,6 +439,41 @@ def parse_project_id(result: Any) -> Optional[int]:
     return None
 
 
+def _recall_page(result: dict, key: str, budget: int) -> str:
+    """Keep JSON intact. Prefer retaining hit identities over long inline bodies."""
+    data = result.get("data", result.get("text"))
+    if isinstance(data, str):
+        try:
+            data = json.loads(data)
+        except ValueError:
+            return _truncate(data, budget)
+    if isinstance(data, list):
+        data = {key: data}
+    if not isinstance(data, dict) or not isinstance(data.get(key), list):
+        return _truncate(result.get("text") or "", budget)
+    rows = [dict(row) for row in data[key] if isinstance(row, dict)]
+    if not rows:
+        return ""
+    page = {**data, key: rows}
+
+    def render():
+        return json.dumps(page, ensure_ascii=False, separators=(",", ":"), default=str)
+
+    text = render()
+    for row in sorted(rows, key=lambda r: len(str(r.get("body", ""))), reverse=True):
+        if len(text) <= budget:
+            return text
+        if "body" in row:
+            del row["body"]
+            row["body_truncated"] = True
+            text = render()
+    while rows and len(text) > budget:
+        rows.pop()
+        page["recall_truncated"] = True
+        text = render()
+    return text if len(text) <= budget else "(page exceeds recall budget)"
+
+
 def format_recall(
     project_name: Optional[str],
     search_result: Dict[str, Any],
@@ -430,16 +499,9 @@ def format_recall(
             "Do not upsert_project until you have a real org/repo or "
             "REQALL_PROJECT_NAME."
         )
-    search_text = search_result.get("text") or (
-        json.dumps(search_result.get("data"), default=str)
-        if search_result.get("ok")
-        else ""
-    )
-    if search_result.get("ok") and search_text and search_text not in ("[]", ""):
-        if not re.search(r"no results", search_text, re.I):
-            lines.extend(["", "### Search hits", _truncate(search_text, 3500)])
-        else:
-            lines.extend(["", "### Search hits", "(none)"])
+    search_text = _recall_page(search_result, "results", 3500) if search_result.get("ok") else ""
+    if search_text and not re.match(r"no results", search_text, re.I):
+        lines.extend(["", "### Search hits", search_text])
     elif search_result and not search_result.get("ok"):
         lines.extend(
             ["", "### Search", f"(unavailable: {search_result.get('error')})"]
@@ -447,14 +509,10 @@ def format_recall(
     else:
         lines.extend(["", "### Search hits", "(none)"])
 
-    if open_result:
-        open_text = open_result.get("text") or (
-            json.dumps(open_result.get("data"), default=str)
-            if open_result.get("ok")
-            else ""
-        )
-        if open_result.get("ok") and open_text and open_text not in ("[]", ""):
-            lines.extend(["", "### Open records", _truncate(open_text, 1500)])
+    if open_result and open_result.get("ok"):
+        open_text = _recall_page(open_result, "records", 1500)
+        if open_text:
+            lines.extend(["", "### Open records", open_text])
 
     lines.extend(
         [

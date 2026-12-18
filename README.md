@@ -126,6 +126,20 @@ Skills: `reqall-context`, **`reqall-intend`**, `reqall-document`, `reqall-persis
 `reqall-triage`, `reqall-review`, `reqall-sleep`. Qualified `skill_view` name example:
 `reqall:reqall-intend`. Slash skill loaders include `/reqall intend` and `/reqall persist`.
 
+The native client caches `tools/list` by endpoint and retries failed discovery.
+Search requests inline bodies by default with a 2,000-character **page** budget
+when advertised. Use `include_body: false` for metadata only. Pass `status: "open"`
+for open-only queries; if unavailable, check statuses locally. Turn-start recall
+keeps JSON rows intact and marks omitted bodies `body_truncated: true`. A present
+body without that flag is complete. Exact write verification still uses `get_record`.
+
+`impact` defaults to `direction: "semantic"` when advertised. On older servers
+inspect `list_links` too. `reqall action=check_project` runs a read-only check
+when available. It and `upsert_record` accept `project_name` alone or alongside
+a matching `project_id` when supported. Updates validate the existing name;
+moving requires explicit `project_id`. On legacy servers verify the ID first:
+the client refuses to silently drop a supplied name. Never bypass a mismatch.
+
 To reference one exact record, send `@reqall:42` or a plain line such as
 `Compare this change with @reqall:42`. Keep punctuation outside the token.
 There is no autocomplete or intent selection. The plugin checks the current

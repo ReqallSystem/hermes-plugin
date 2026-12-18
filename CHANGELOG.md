@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Use schema-aware inline search bodies, lifecycle filters and semantic impact.
+  Preserve complete JSON rows in turn-start recall, expose `check_project` and
+  support project names without weakening update validation on older servers.
+
 - Track all files reported by Hermes edits, retain verified same-turn path
   coverage, and record terminal activity without storing commands or output.
 - Resolve one exact `@reqall:ID` in a scoped user turn without search, project

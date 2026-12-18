@@ -51,8 +51,13 @@ Use `upsert_project` with the exact binding only when needed to obtain `project_
 2. For substantial project work, ensure the selected project exists and list open
    records with `project_id` and `status: open`. Follow pagination if reporting
    all results; do not claim totals from one partial page.
-3. Fetch the few relevant records with `get_record`; use `impact` and `list_links`
-   for affected dependencies. Distinguish direct evidence from inferred relevance.
+3. When supported by the tool schema, search with `include_body: true` and
+   `max_body_chars: 2000` before edits. Pass `status: "open"` only for open work;
+   check statuses locally on older servers. Reuse complete hits; call `get_record`
+   for relevant missing bodies or `body_truncated: true`. For tracked work use
+   `impact` with `direction: "semantic"` when advertised: follow `implemented_by`,
+   `tested_by`, `blocks`, `contains` and `related`. Otherwise omit direction and
+   inspect `list_links` for incoming dependencies too.
 4. If an existing agreed `spec` / `arch` is the current intent, select it using
    `reqall_session action=select_intent record_id=<id> session_id=<session_id>`
    and verify via status; do not create a duplicate merely to mark it selected.

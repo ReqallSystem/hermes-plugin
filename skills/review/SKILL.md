@@ -51,6 +51,11 @@ Use `upsert_project` with the exact binding only when needed to obtain `project_
 
 ## Procedure
 
+For consistency checks use `check_project` when advertised. Pass the bound
+`project_name` alone or with matching `project_id` when supported by the tool
+schema; otherwise use the verified ID. If unavailable, review records and links
+directly. Do not create a project to perform a read-only check.
+
 1. Fetch `list_records` with `project_id`, `status: open`, and any requested `kind`
    filter. Follow pagination, deduplicate IDs, and verify counts before claiming
    to have reviewed every record.

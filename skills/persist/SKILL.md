@@ -64,12 +64,19 @@ intent with real links, and its kind/status are checked again at readback.
    Read back IDs supplied by a documenter or another session before creating
    anything. Its report covers at most the work it was given; check later
    changes separately. A handoff is not Hermes acknowledgement.
-   Search conceptually and read candidate records; update an existing matching
+   Search conceptually. When supported by the tool schema, use `include_body: true`,
+   `max_body_chars: 2000` and `status` only for a lifecycle filter. Reuse complete
+   hits; during recall call `get_record` only for missing bodies or
+   `body_truncated: true`. Keep exact post-write readbacks. Update an existing matching
    record (`id`) instead of duplicating. Do not resolve intent until its acceptance
    criteria are verified. If new scope requires selecting or writing intent now,
    use `reqall-intend`, then take a new snapshot before writing its outcomes.
 4. **Upsert records with inline links.** Call `reqall action=upsert_record` with
    `project_id`, `kind`, explicit `status`, `title`, `body`, and known `links`.
+   When supported by the tool schema, `upsert_record` and `check_project` accept
+   the bound `project_name` instead of or alongside a matching ID. On update the
+   name validates the existing project; moving requires explicit `project_id`.
+   Use verified IDs on older servers. Never retry a mismatch by dropping the name.
    Each link has `target_id`, `target_table: records` (or `projects`), `relationship`,
    and explicit `direction`. `outgoing` means this record → target; `incoming`
    means target → this record. Example: an implementation outcome `implements`

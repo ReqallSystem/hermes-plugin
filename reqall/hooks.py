@@ -383,7 +383,12 @@ def pre_llm_call(**kwargs: Any) -> Optional[Dict[str, str]]:
             sr = client.search(query, project_name=binding.name, limit=5)
             opened = client.list_open_records(st['project_id']) if st.get('project_id') is not None else None
             chunks.append(client.format_recall(binding.name, sr, opened, binding=binding.as_dict()))
-            chunks.append('Before edits, explicitly search/get relevant intent. Reading is consultation, not a commitment; select existing specs with reqall_session action=select_intent record_id=ID.')
+            chunks.append(
+                'Before edits, search for relevant intent. When supported by the tool schema, use '
+                'include_body: true, max_body_chars: 2000 and status only for lifecycle filters. '
+                'Reuse full hits; get_record only for missing or truncated bodies during recall. '
+                'Reading is consultation, not a commitment; select existing specs with '
+                'reqall_session action=select_intent record_id=ID.')
         updates = _subscription_updates(sid, st)
         if updates:
             chunks.append(updates)

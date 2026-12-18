@@ -62,6 +62,84 @@ class ReqallPluginTests(unittest.TestCase):
         self.assertTrue(self.hooks.is_nontrivial_prompt("please implement the auth fix"))
         self.assertFalse(self.hooks.is_nontrivial_prompt("ok"))
 
+    def test_recall_schema_is_per_endpoint_and_retries_discovery(self):
+        self.client.reset_session_id_schema_cache()
+        self.addCleanup(self.client.reset_session_id_schema_cache)
+        schemas = iter([None, {'include_body': {}, 'max_body_chars': {}, 'status': {}}, {}])
+        def rpc(method, params, **kwargs):
+            if method == 'tools/call':
+                return {'ok': True, 'data': params['arguments']}
+            props = next(schemas)
+            if props is None:
+                return {'ok': False, 'error': 'network'}
+            return {'ok': True, 'data': {'tools': [
+                {'name': 'search', 'inputSchema': {'properties': props}}]}}
+
+        with mock.patch.object(self.client, 'mcp_rpc', side_effect=rpc):
+            env = {'REQALL_URL': 'https://new.example'}
+            basic = {'query': 'q', 'limit': 5}
+            self.assertEqual(self.client.search('q', env=env)['data'], basic)
+            self.assertEqual(self.client.search('q', env=env)['data'],
+                             dict(basic, include_body=True, max_body_chars=2000))
+            args = dict(basic, status='open', include_body=False)
+            self.assertEqual(self.client.mcp_call('search', args, env=env)['data'], args)
+            old = self.client.mcp_call('search', args, env={'REQALL_URL': 'https://old.example'})
+            self.assertEqual(old['data'], basic)
+            self.assertIn('status', old['warning'])
+
+    def _schema_calls(self, properties):
+        self.client.reset_session_id_schema_cache()
+        self.addCleanup(self.client.reset_session_id_schema_cache)
+        calls = []
+        def rpc(method, params, **kwargs):
+            if method == 'tools/list':
+                return {'ok': True, 'data': {'tools': [
+                    {'name': name, 'inputSchema': {'properties': fields}}
+                    for name, fields in properties.items()]}}
+            calls.append((params['name'], params['arguments']))
+            return {'ok': True, 'data': []}
+        stub = mock.patch.object(self.client, 'mcp_rpc', side_effect=rpc)
+        stub.start()
+        self.addCleanup(stub.stop)
+        return calls
+
+    def test_modern_actions(self):
+        calls = self._schema_calls({
+            'impact': {'direction': {'enum': ['semantic', 'incoming']}},
+            'upsert_record': {'project_name': {}}, 'check_project': {'project_name': {}}})
+        project = {'project_name': 'org/repo'}
+        update = dict(project, id=42, project_id=2)
+        for action, arguments in [('impact', {'entity_id': 1}),
+                                  ('impact', {'entity_id': 1, 'direction': 'incoming'}),
+                                  ('upsert_record', update), ('check_project', project)]:
+            reply = self.pkg._handle_reqall_action({'action': action, 'arguments': arguments})
+            self.assertTrue(json.loads(reply)['ok'], reply)
+        self.assertEqual(calls, [('impact', {'entity_id': 1, 'direction': 'semantic'}),
+                                 ('impact', {'entity_id': 1, 'direction': 'incoming'}),
+                                 ('upsert_record', update), ('check_project', project)])
+
+    def test_partial_schema_preserves_project_guards(self):
+        calls = self._schema_calls({'search': {'include_body': {}},
+                                    'impact': {'direction': {'enum': ['outgoing']}},
+                                    'check_project': {'project_id': {}}})
+        self.client.mcp_call('search', {'query': 'q', 'max_body_chars': 50})
+        self.client.mcp_call('impact', {'entity_id': 1, 'direction': 'semantic'})
+        for tool in ('check_project', 'upsert_record'):
+            denied = self.client.mcp_call(tool, {'project_name': 'wrong', 'project_id': 1})
+            self.assertFalse(denied['ok'])
+            self.client.mcp_call(tool, {'project_id': 1})
+        self.assertEqual(calls, [('search', {'query': 'q', 'include_body': True}),
+                                 ('impact', {'entity_id': 1}), ('check_project', {'project_id': 1}),
+                                 ('upsert_record', {'project_id': 1})])
+
+    def test_recall_keeps_complete_rows(self):
+        rows = [{'id': 1, 'body': 'no results ' * 500}, {'id': 2, 'body': 'intact'}]
+        text = self.client.format_recall('org/repo', self.client.normalize_result({'results': rows}))
+        page = text.split('### Search hits\n')[1].split('\n')[0]
+        self.assertLessEqual(len(page), 3500)
+        self.assertEqual(json.loads(page)['results'], [{'id': 1, 'body_truncated': True}, rows[1]])
+        self.assertIn('body', rows[0])
+
     def test_format_recall(self):
         text = self.client.format_recall(
             "demo/proj",

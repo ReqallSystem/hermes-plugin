@@ -54,9 +54,16 @@ Use `upsert_project` with the exact binding only when needed to obtain `project_
    `FEAT:`, `TEST:`, or `INFO:` title. Keep plans distinct from results.
 2. Search conceptually within the project (not a raw filesystem path), read likely
    matches, and update by `id` instead of duplicating existing knowledge.
+   When supported by the tool schema, use `include_body: true`, `max_body_chars: 2000`
+   and `status` only for a lifecycle filter. Reuse full hits; during recall call
+   `get_record` only for missing bodies or `body_truncated: true`.
 3. `reqall action=upsert_record` with the project, kind, explicit status, title,
    body, and known inline links. Body records what changed, why, actual evidence,
    acceptance coverage, and unfinished work. Link to the selected intent when valid.
+   For `upsert_record` and `check_project`, use the bound `project_name` alone or
+   with matching `project_id` when supported by the tool schema; otherwise use the
+   verified ID. On update the name validates the existing project; only explicit
+   `project_id` can move a record. Never bypass a name mismatch.
    **Duplicate check.** Creating a record (`upsert_record` without `id`) never
    overwrites another one. If the result is `action: deduplicated`, the identical
    record already exists: use the returned ID and verify the record and links;
