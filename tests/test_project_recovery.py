@@ -20,6 +20,10 @@ class ProjectRecoveryTests(unittest.TestCase):
         network = patch.object(client, 'mcp_call', side_effect=AssertionError('network forbidden'))
         network.start()
         self.addCleanup(network.stop)
+        # Tool discovery uses the transport directly; keep it off the network too.
+        transport = patch.object(client, 'mcp_rpc', return_value={'ok': False, 'error': 'network'})
+        transport.start()
+        self.addCleanup(transport.stop)
 
     def success(self, name='org/repo', pid=7):
         return {'ok': True, 'data': {'action': 'created_or_found',

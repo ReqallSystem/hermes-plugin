@@ -477,6 +477,9 @@ class ReqallPluginTests(unittest.TestCase):
                     with mock.patch(
                         f"{PKG}.reqall.client.search",
                         return_value={"ok": True, "text": "[]"},
+                    ), mock.patch(
+                        f"{PKG}.reqall.client.mcp_rpc",
+                        return_value={"ok": False, "error": "network"},
                     ):
                         self.hooks.pre_llm_call(
                             session_id="unbound-sess",

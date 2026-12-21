@@ -48,7 +48,8 @@ Use `upsert_project` with the exact binding only when needed to obtain `project_
 The server's tool list decides which tool each step uses. `recall`, `unfinished`
 and `implications` are read-only and take no `session_id`. On a server that does
 not offer one, `reqall action=<name>` fails with `<name>_unavailable` and names
-the older tool: use that.
+the older tool: use that. `tool_discovery_failed` means the tool list could not
+be read, not that the tool is missing: retry once, then use the older tool.
 
 1. Recall context for the task. When the server offers `recall`, call it with a
    conceptual query from the task and the bound `project_name`. One call returns

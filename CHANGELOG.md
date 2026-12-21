@@ -3,11 +3,20 @@
 ## 2026.12.6
 
 - Use `recall`, `unfinished` and `implications` when the server's tool list
-  offers them. Turn-start recall and `reqall-context` call `recall` instead of
-  `search`, `unfinished` instead of the open `list_records` listing, and
-  `implications` instead of `impact`; an older server keeps the previous tools.
-  An empty `recall` is not retried with `search`. The three are `reqall` actions
-  and optional in `reqall_status`: a server without them is still healthy.
+  offers them. Turn-start recall calls `recall` instead of `search` and
+  `unfinished` instead of the open `list_records` listing. It does not call
+  `implications`: `reqall-context` tells the agent to call it, instead of
+  `impact`, before changing tracked work. An older server keeps the previous
+  tools. An empty or failed `recall` is not retried with `search`, and a failed
+  `unfinished` is reported as failed, not as nothing open. The three are
+  `reqall` actions and optional in `reqall_status`: a server without them is
+  still healthy.
+- Read every page of `tools/list` and count a tool as offered when it is named,
+  with or without declared properties. An explicit action returns
+  `tool_discovery_failed` when the tool list could not be read and
+  `<name>_unavailable` only when the list was read and omits the tool.
+- Turn-start recall trims linked-record details before bodies and whole hits,
+  and reports hits it cut to fit as `omitted_hits`.
 - Describe `impact` `direction: "semantic"` as it now behaves: records only
   `related` are listed one hop out and not followed further.
 

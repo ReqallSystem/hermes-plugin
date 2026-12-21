@@ -30,6 +30,10 @@ class SubscriptionTests(unittest.TestCase):
                                       'REQALL_PROJECT_NAME': 'org/repo'})
         env.start()
         self.addCleanup(env.stop)
+        # Tests route mcp_call; tool discovery uses the transport directly.
+        transport = patch.object(client, 'mcp_rpc', return_value={'ok': False, 'error': 'network'})
+        transport.start()
+        self.addCleanup(transport.stop)
         self.calls = []
 
     PROJECT_IDS = {'org/repo': 7, 'org/other': 8}

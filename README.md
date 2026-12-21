@@ -160,10 +160,13 @@ Turn-start recall calls `recall` and `unfinished` itself and falls back the same
 way; `reqall-context` follows the same steps. An empty `recall` is reported as
 "nothing relevant" and is not retried with `search`. `reqall action=recall`,
 `unfinished` or `implications` on a server that does not offer the tool returns
-`<name>_unavailable` and names the fallback without calling the server.
-`reqall_status` lists the three under `optional_mcp_tools_present` and never
-reports them missing. `reqall-intend` and file-path lookups before an edit still
-use `search` and `impact`.
+`<name>_unavailable` and names the fallback without calling the server. When
+the tool list itself could not be read, the action returns
+`tool_discovery_failed` instead: the tool may exist, so retry or use the
+fallback. A failed `unfinished` call is shown at turn start as unavailable, not
+as an empty list. `reqall_status` lists the three under
+`optional_mcp_tools_present` and never reports them missing. `reqall-intend`
+and file-path lookups before an edit still use `search`.
 
 To reference one exact record, send `@reqall:42` or a plain line such as
 `Compare this change with @reqall:42`. Keep punctuation outside the token.

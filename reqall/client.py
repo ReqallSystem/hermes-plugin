@@ -248,7 +248,14 @@ def mcp_call(
             warning = ("Requested impact direction unavailable; using server default (outgoing links only). "
                        "Inspect list_links for incoming dependencies too.")
     elif tool_name in WHOLE_QUESTION_FALLBACKS:
-        if not tool_offered(tool_name, env):
+        listed, failure = _discover(env)
+        if listed is None:
+            # Unknown is not absent: say discovery failed so the cause can be fixed.
+            return {"ok": False, "error": "tool_discovery_failed",
+                    "detail": f"Could not read the server's tool list ({failure}), so it is unknown "
+                              f"whether {tool_name} is offered. Retry, or use "
+                              f"{WHOLE_QUESTION_FALLBACKS[tool_name]}."}
+        if tool_name not in listed:
             return {"ok": False, "error": f"{tool_name}_unavailable",
                     "detail": f"The server's tool list does not offer {tool_name}. "
                               f"Use {WHOLE_QUESTION_FALLBACKS[tool_name]}."}
@@ -269,26 +276,49 @@ def mcp_call(
     return {**result, "warning": warning} if warning else result
 
 
-def _tool_properties(env=None) -> Dict[str, dict]:
-    """Share successful discovery across reads and writes, not across endpoints."""
+DISCOVERY_MAX_PAGES = 20
+
+
+def _discover(env=None):
+    """Every advertised tool mapped to its input properties, or (None, reason).
+
+    A tool is offered when tools/list names it, with or without declared
+    properties. All pages are read; a failure on any page fails the whole
+    discovery, which is not cached so the next call retries it.
+    """
     endpoint = api_url(env)
     if endpoint in _schemas:
-        return _schemas[endpoint]
-    listed = mcp_rpc("tools/list", {}, env=env, timeout=6.0)
-    data = listed.get("data")
-    tools = data.get("tools") if isinstance(data, dict) else data
-    if not listed.get("ok") or not isinstance(tools, list):
-        return {}  # Retry transient failures on the next call.
-    schemas = {}
-    for tool in tools:
-        if not isinstance(tool, dict) or not isinstance(tool.get("name"), str):
-            continue
-        schema = tool.get("inputSchema") or tool.get("input_schema")
-        props = schema.get("properties") if isinstance(schema, dict) else None
-        if isinstance(props, dict):
-            schemas[tool["name"]] = props
+        return _schemas[endpoint], None
+    schemas: Dict[str, dict] = {}
+    cursor = None
+    for _ in range(DISCOVERY_MAX_PAGES):
+        listed = mcp_rpc("tools/list", {"cursor": cursor} if cursor else {}, env=env, timeout=6.0)
+        if not listed.get("ok"):
+            error = listed.get("error")
+            if isinstance(error, dict):
+                error = error.get("message") or error.get("code")
+            return None, str(error or "tools/list failed")
+        data = listed.get("data")
+        tools = data.get("tools") if isinstance(data, dict) else data
+        if not isinstance(tools, list):
+            return None, "malformed tools/list result"
+        for tool in tools:
+            if not isinstance(tool, dict) or not isinstance(tool.get("name"), str):
+                continue
+            schema = tool.get("inputSchema") or tool.get("input_schema")
+            props = schema.get("properties") if isinstance(schema, dict) else None
+            schemas[tool["name"]] = props if isinstance(props, dict) else {}
+        following = data.get("nextCursor") if isinstance(data, dict) else None
+        if not isinstance(following, str) or not following or following == cursor:
+            break
+        cursor = following
     _schemas[endpoint] = schemas
-    return schemas
+    return schemas, None
+
+
+def _tool_properties(env=None) -> Dict[str, dict]:
+    """Share successful discovery across reads and writes, not across endpoints."""
+    return _discover(env)[0] or {}
 
 
 def tool_offered(tool_name: str, env=None) -> bool:
@@ -510,6 +540,16 @@ def _recall_page(result: dict, key: str, budget: int) -> str:
         return json.dumps(page, ensure_ascii=False, separators=(",", ":"), default=str)
 
     text = render()
+    # Cheapest loss first: linked-record details (links_total keeps the count),
+    # then the longest bodies, and whole hits only as a last resort.
+    for row in sorted(rows, key=lambda r: len(json.dumps(r.get("links"), default=str)), reverse=True):
+        if len(text) <= budget:
+            return text
+        if isinstance(row.get("links"), list) and row["links"]:
+            row.setdefault("links_total", len(row["links"]))
+            row["links"] = []
+            row["links_truncated"] = True
+            text = render()
     for row in sorted(rows, key=lambda r: len(str(r.get("body", ""))), reverse=True):
         if len(text) <= budget:
             return text
@@ -517,9 +557,14 @@ def _recall_page(result: dict, key: str, budget: int) -> str:
             del row["body"]
             row["body_truncated"] = True
             text = render()
+    omitted = 0
     while rows and len(text) > budget:
         rows.pop()
-        page["recall_truncated"] = True
+        omitted += 1
+        # Hits cut here to fit the page, not by the server: more exist than are shown.
+        page.update(recall_truncated=True, omitted_hits=omitted)
+        if "has_more" in page:
+            page["has_more"] = True
         text = render()
     return text if len(text) <= budget else "(page exceeds recall budget)"
 
@@ -610,7 +655,15 @@ def format_recall(
             "Check the name before trusting records from other projects."
         )
 
-    if open_result and open_result.get("ok"):
+    if open_result and not open_result.get("ok"):
+        # A failed listing is not an empty one: say so, and do not swap tools.
+        error = open_result.get("error")
+        if isinstance(error, dict):
+            error = error.get("message") or error.get("code")
+        heading = "### Unfinished work" if open_result.get("tool") == "unfinished" else "### Open records"
+        lines.extend(["", heading, f"(unavailable: {error}) The request failed; "
+                                   "this does not mean nothing is open."])
+    elif open_result:
         if open_result.get("tool") == "unfinished":
             open_text = _unfinished_page(open_result, 2500)
             if open_text:

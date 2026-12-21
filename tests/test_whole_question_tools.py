@@ -181,6 +181,156 @@ class WholeQuestionToolTests(unittest.TestCase):
         self.assertIn('### Open records', context)
         self.assertIn('Ship it', context)
 
+    def test_mixed_server_uses_each_tool_it_offers_and_falls_back_for_the_rest(self):
+        self._server({**OLD, 'recall': NEW['recall']},
+                     {'recall': {'results': [HIT]}, 'list_records': {'records': [_item(3, 'Ship it')]}})
+        context = self._turn()
+        self.assertEqual(self._names()[:3], ['upsert_project', 'recall', 'list_records'])
+        self.assertIn('### Recall hits', context)
+        self.assertIn('### Open records', context)
+        self.assertEqual(client.mcp_call('implications', {'entity_id': 5})['error'], 'implications_unavailable')
+
+        client.reset_session_id_schema_cache()
+        self.calls.clear()
+        self._server({**OLD, 'unfinished': {}, 'implications': {}},
+                     {'search': {'results': []}, 'unfinished': _unfinished([('open_todos', 1, [_item(3)])]),
+                      'implications': {'affected': [], 'governed_by': [], 'see_also': []}})
+        self.assertEqual(client.recall('q')['tool'], 'search')
+        self.assertEqual(client.unfinished(7)['tool'], 'unfinished')
+        self.assertTrue(client.mcp_call('implications', {'entity_id': 5})['ok'])
+        self.assertEqual(self._names(), ['search', 'unfinished', 'implications'])
+
+    def _listing(self, pages):
+        """tools/list answers from `pages` (cursor -> reply); tools/call records and succeeds."""
+        listed = []
+        def rpc(method, params=None, env=None, timeout=None):
+            if method == 'tools/list':
+                listed.append((params or {}).get('cursor'))
+                reply = pages[(params or {}).get('cursor')]
+                return reply() if callable(reply) else reply
+            self.calls.append((params['name'], params['arguments']))
+            return {'ok': True, 'data': {'results': []}}
+        stub = patch.object(client, 'mcp_rpc', side_effect=rpc)
+        stub.start()
+        self.addCleanup(stub.stop)
+        return listed
+
+    def test_tool_advertised_without_properties_is_offered(self):
+        self._listing({None: {'ok': True, 'data': {'tools': [
+            {'name': 'recall', 'inputSchema': {'type': 'object'}}, {'name': 'unfinished'}]}}})
+        self.assertTrue(client.tool_offered('recall'))
+        self.assertTrue(client.tool_offered('unfinished'))
+        self.assertFalse(client.tool_offered('implications'))
+        self.assertEqual(client.recall('q')['tool'], 'recall')
+        self.assertEqual(self._names(), ['recall'])
+
+    def test_discovery_reads_every_page_once(self):
+        page = lambda names, cursor=None: {'ok': True, 'data': {
+            'tools': [{'name': n, 'inputSchema': {'properties': {}}} for n in names],
+            **({'nextCursor': cursor} if cursor else {})}}
+        listed = self._listing({None: page(['search'], 'p2'), 'p2': page(['recall'], 'p3'),
+                                'p3': page(['unfinished'])})
+        self.assertEqual(client.recall('q')['tool'], 'recall')
+        self.assertTrue(client.tool_offered('unfinished'))
+        self.assertTrue(client.tool_offered('search'))
+        self.assertEqual(listed, [None, 'p2', 'p3'])
+
+    def test_discovery_stops_at_the_page_cap(self):
+        endless = lambda: {'ok': True, 'data': {'tools': [{'name': 'search'}], 'nextCursor': f'c{len(listed)}'}}
+        pages = type('Pages', (dict,), {'__missing__': lambda self, key: endless})()
+        listed = self._listing(pages)
+        self.assertTrue(client.tool_offered('search'))
+        self.assertEqual(len(listed), client.DISCOVERY_MAX_PAGES)
+
+    def test_failed_page_fails_discovery_and_the_next_call_retries(self):
+        page = {'ok': True, 'data': {'tools': [{'name': 'search'}], 'nextCursor': 'p2'}}
+        second = [{'ok': False, 'error': 'network'},
+                  {'ok': True, 'data': {'tools': [{'name': 'recall'}]}}]
+        listed = self._listing({None: page, 'p2': lambda: second.pop(0)})
+        # A partial list must not be cached as if recall were absent.
+        self.assertFalse(client.tool_offered('recall'))
+        self.assertTrue(client.tool_offered('recall'))
+        self.assertEqual(listed, [None, 'p2', None, 'p2'])
+
+    def test_explicit_action_tells_failed_discovery_from_confirmed_absence(self):
+        for failure in ({'ok': False, 'error': 'http_401'}, {'ok': False, 'error': 'network'},
+                        {'ok': True, 'data': {'tools': 'nope'}}):
+            with self.subTest(failure=failure):
+                client.reset_session_id_schema_cache()
+                with patch.object(client, 'mcp_rpc', return_value=failure) as rpc:
+                    for name, fallback in (('recall', 'search'), ('unfinished', 'list_records'),
+                                           ('implications', 'impact')):
+                        reply = client.mcp_call(name, {'query': 'q'})
+                        self.assertEqual((reply['ok'], reply['error']), (False, 'tool_discovery_failed'))
+                        self.assertIn(fallback, reply['detail'])
+                        self.assertNotIn('does not offer', reply['detail'])
+                    self.assertTrue(all(call.args[0] == 'tools/list' for call in rpc.call_args_list))
+        client.reset_session_id_schema_cache()
+        with patch.object(client, 'mcp_rpc', return_value={'ok': False, 'error': 'http_401'}):
+            self.assertIn('http_401', client.mcp_call('recall', {'query': 'q'})['detail'])
+        client.reset_session_id_schema_cache()
+        self._server(OLD)
+        absent = client.mcp_call('recall', {'query': 'q'})
+        self.assertEqual(absent['error'], 'recall_unavailable')
+        self.assertIn('does not offer', absent['detail'])
+        self.assertEqual(self.calls, [])
+
+    def test_failed_unfinished_is_reported_and_not_retried_with_the_open_listing(self):
+        self._server({**OLD, **NEW}, {'recall': {'results': [HIT]}})  # unfinished: not_stubbed failure
+        context = self._turn()
+        self.assertIn('unfinished', self._names())
+        self.assertNotIn('list_records', self._names())
+        self.assertIn('### Unfinished work\n(unavailable: not_stubbed)', context)
+        self.assertIn('does not mean nothing is open', context)
+        hits = {'ok': True, 'data': {'results': []}, 'tool': 'recall'}
+        failed = client.format_recall('org/repo', hits, {'ok': False, 'tool': 'unfinished',
+                                      'error': {'code': 'internal', 'message': 'boom'}})
+        empty = client.format_recall('org/repo', hits, {'ok': True, 'tool': 'unfinished',
+                                                        'data': _unfinished([])})
+        self.assertIn('(unavailable: boom)', failed)
+        self.assertNotIn('### Unfinished work', empty)
+        older = client.format_recall('org/repo', hits, {'ok': False, 'tool': 'list_records', 'error': 'network'})
+        self.assertIn('### Open records\n(unavailable: network)', older)
+
+    def _hit(self, rid, body, links):
+        link = {'relation': 'implemented_by', 'id': 1, 'kind': 'work', 'title': 'L' * 150, 'status': 'resolved'}
+        return {**HIT, 'id': rid, 'body': body, 'links': [dict(link, id=n) for n in range(links)],
+                'links_total': links + 3}
+
+    def _page(self, rows, **extra):
+        result = {'ok': True, 'tool': 'recall', 'data': {'results': rows, 'total': len(rows), **extra}}
+        text = client.format_recall('org/repo', result).split('### Recall hits\n')[1].split('\n')[0]
+        self.assertLessEqual(len(text), 3500)
+        return json.loads(text)
+
+    def test_recall_trims_link_details_before_bodies_and_hits(self):
+        rows = [self._hit(n, f'body {n}', 5) for n in range(5)]
+        page = self._page(rows, has_more=False)
+        self.assertEqual([r['id'] for r in page['results']], [0, 1, 2, 3, 4])
+        self.assertEqual([r['body'] for r in page['results']], [f'body {n}' for n in range(5)])
+        trimmed = [r for r in page['results'] if r.get('links_truncated')]
+        self.assertTrue(trimmed)
+        for row in trimmed:
+            self.assertEqual((row['links'], row['links_total']), ([], 8))
+        self.assertFalse(page['has_more'])
+        self.assertNotIn('omitted_hits', page)
+        self.assertEqual(len(rows[0]['links']), 5)  # the caller's result is untouched
+
+    def test_recall_counts_hits_it_cut_and_does_not_claim_the_page_is_complete(self):
+        rows = [dict(self._hit(n, 'b', 0), title='T' * 900) for n in range(6)]
+        page = self._page(rows, has_more=False)
+        shown = len(page['results'])
+        self.assertLess(shown, 6)
+        self.assertEqual(page['omitted_hits'], 6 - shown)
+        self.assertEqual(page['total'], 6)
+        self.assertTrue(page['has_more'])
+        self.assertTrue(page['recall_truncated'])
+        # search rows without has_more gain the count but no invented pagination field
+        plain = client.format_recall('org/repo', {'ok': True, 'data': {'results': rows}})
+        plain = json.loads(plain.split('### Search hits\n')[1].split('\n')[0])
+        self.assertEqual(plain['omitted_hits'], 6 - len(plain['results']))
+        self.assertNotIn('has_more', plain)
+
     def test_host_status_never_requires_the_new_tools(self):
         expected = list(mcp_status.EXPECTED_MCP_TOOLS)
         older = mcp_status.match_expected(expected)
