@@ -61,8 +61,16 @@ def is_trivial_prompt(prompt: str) -> bool:
     return not prompt.strip() or bool(re.fullmatch(r'(hi|hello|hey|thanks|thank you|ok|okay|yo|sup)[!?.\s]*', prompt.strip(), re.I))
 
 
+def is_dream_request(prompt: str) -> bool:
+    return bool(re.match(
+        r'^\s*(?:(?:please|can you|could you)\s+)?(?:run\s+)?(?:(?:reqall\s+)?dream\b|/reqall\s+dream\b|reqall[-:]dream\b)',
+        prompt or '',
+        re.I,
+    ))
+
+
 def is_nontrivial_prompt(prompt: str) -> bool:
-    return not is_trivial_prompt(prompt) and bool(CODING_HINT.search(prompt))
+    return not is_trivial_prompt(prompt) and not is_dream_request(prompt) and bool(CODING_HINT.search(prompt))
 
 
 def _paths(values, cwd):

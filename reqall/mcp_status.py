@@ -23,7 +23,7 @@ EXPECTED_MCP_TOOLS = tuple(f"mcp__reqall__{op}" for op in EXPECTED_MCP_OPS)
 
 # Offered by newer servers only. Reported when present; never counted as missing,
 # so an older server stays healthy.
-OPTIONAL_MCP_OPS = ("recall", "unfinished", "implications")
+OPTIONAL_MCP_OPS = ("recall", "unfinished", "implications", "dream_sample")
 
 # Legacy / docs aliases agents may still search for
 NAME_ALIASES_NOTE = (

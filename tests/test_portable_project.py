@@ -126,7 +126,7 @@ class PortableProjectTests(unittest.TestCase):
     def test_all_bundled_routing_guides_include_portable_chain(self):
         root = Path(__file__).resolve().parent.parent
         skills = sorted((root / 'skills').glob('*/SKILL.md'))
-        self.assertEqual(len(skills), 7)
+        self.assertEqual(len(skills), 8)
         for path in skills + [root / 'README.md', root / 'AGENTS.md']:
             with self.subTest(path=str(path.relative_to(root))):
                 text = path.read_text()

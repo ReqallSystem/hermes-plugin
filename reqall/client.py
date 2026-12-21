@@ -259,6 +259,16 @@ def mcp_call(
             return {"ok": False, "error": f"{tool_name}_unavailable",
                     "detail": f"The server's tool list does not offer {tool_name}. "
                               f"Use {WHOLE_QUESTION_FALLBACKS[tool_name]}."}
+    elif tool_name == "dream_sample":
+        listed, failure = _discover(env)
+        if listed is None:
+            return {"ok": False, "error": "tool_discovery_failed",
+                    "detail": f"Could not read the server's tool list ({failure}), so it is unknown "
+                              "whether dream_sample is offered."}
+        if tool_name not in listed:
+            return {"ok": False, "error": "dream_sample_unavailable",
+                    "detail": "The server's tool list does not offer dream_sample. "
+                              "Do not rebuild a sample from list_records."}
     elif tool_name == "check_project" or (tool_name == "upsert_record" and "project_name" in args):
         props = _tool_properties(env).get(tool_name)
         if tool_name == "check_project" and props is None:

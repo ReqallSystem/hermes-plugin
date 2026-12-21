@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026.12.7
+
+- Add Dream (Feature List v4, F19): new `reqall-dream` skill, `/reqall dream [seed prompt]`
+  slash loader, `dream_sample` native action, and `dream_sample` in
+  `OPTIONAL_MCP_OPS` so older servers remain healthy.
+- `reqall action=dream_sample` uses tool discovery and returns
+  `tool_discovery_failed` when `tools/list` cannot be read or
+  `dream_sample_unavailable` when the server omits it, without simulating a
+  sample via `list_records`.
+- Update `reqall-sleep` with `DREAM review policy`, `dream_review`, and
+  `keep_dream` (with explicit confirmation required before promoting a dream to
+  `spec` or `arch`, and R10 fallback on older servers), leaving `WORK review policy`
+  verbatim.
+- Exclude speculative `dream` writes from session `outcome_records` and reject
+  them in `reqall_session action=acknowledge` so dreaming never masks unsaved
+  code work.
+
 ## 2026.12.6
 
 - Use `recall`, `unfinished` and `implications` when the server's tool list

@@ -1,9 +1,9 @@
 name: reqall
-version: 2026.12.6
+version: 2026.12.7
 description: >
   Reqall project memory for Hermes — turn-start recall, project change
   subscriptions, agreed intent, inline record links, verified persistence
-  acknowledgement, and SLEEP.
+  acknowledgement, Dream, and SLEEP.
 author: ReqallSystem
 manifest_version: 1
 homepage: https://github.com/ReqallSystem/hermes-plugin
@@ -57,3 +57,4 @@ provides_skills:
   - reqall-triage
   - reqall-review
   - reqall-sleep
+  - reqall-dream

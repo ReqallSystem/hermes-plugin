@@ -123,8 +123,8 @@ not server filesystem scanning, and does not rename or migrate existing records.
 | `reqall_session` | Session status, explicit intent selection, verified persistence acknowledgement |
 
 Skills: `reqall-context`, **`reqall-intend`**, `reqall-document`, `reqall-persist`,
-`reqall-triage`, `reqall-review`, `reqall-sleep`. Qualified `skill_view` name example:
-`reqall:reqall-intend`. Slash skill loaders include `/reqall intend` and `/reqall persist`.
+`reqall-triage`, `reqall-review`, `reqall-sleep`, `reqall-dream`. Qualified `skill_view` name example:
+`reqall:reqall-intend`. Slash skill loaders include `/reqall intend`, `/reqall persist`, and `/reqall dream [seed prompt]`.
 
 The native client caches `tools/list` by endpoint and retries failed discovery.
 Search requests inline bodies by default with a 2,000-character **page** budget
@@ -275,9 +275,19 @@ Executed terminal activity is recorded by tool name, not by command or output;
 this change does not erase command text already stored by older versions.
 Blocked attempts are not work; a failure that reports a partial write still counts.
 Shell compounds and redirects are classified conservatively. Hooks fail open on errors.
-SLEEP retains `work_review`, `promote`, and `discard`, alongside consolidation,
-splitting, compaction and crosslinks. Destructive and sharing operations require
-an explicit user request. Never persist credentials or unrelated private data.
+`reqall action=dream_sample` draws a diverse sample for the user-invoked
+`reqall-dream` skill without creating a project. On servers that do not offer
+it, it returns `dream_sample_unavailable` (or `tool_discovery_failed` when
+`tools/list` could not be read); `reqall_status` lists it under
+`optional_mcp_tools_present` so older servers stay healthy. Speculative `dream`
+writes are never tracked as persisted code outcomes or accepted by
+`reqall_session action=acknowledge`.
+
+SLEEP retains `work_review`, `dream_review`, `promote`, `keep_dream`, and
+`discard`, alongside consolidation, splitting, compaction and crosslinks
+(asking confirmation before promoting a dream to `spec` or `arch`). Destructive
+and sharing operations require an explicit user request. Never persist
+credentials or unrelated private data.
 
 ## Settings
 

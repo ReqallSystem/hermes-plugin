@@ -38,6 +38,7 @@ SKILLS = (
     ("reqall-triage", "skills/triage/SKILL.md", "Triage incoming issues into Reqall"),
     ("reqall-review", "skills/review/SKILL.md", "Review open Reqall records"),
     ("reqall-sleep", "skills/sleep/SKILL.md", "Compress Reqall memory (SLEEP)"),
+    ("reqall-dream", "skills/dream/SKILL.md", "Sample project memory and propose practical and wild dream records"),
 )
 
 # MCP tool names the native `reqall` action tool can invoke via HTTP.
@@ -47,6 +48,7 @@ REQALL_ACTIONS = (
     "implications",
     "search",
     "check_project",
+    "dream_sample",
     "upsert_project",
     "upsert_record",
     "get_record",
@@ -141,7 +143,7 @@ def register(ctx) -> None:
                 "(open, blocked or unverified work in a project; else list_records with "
                 "status open) and implications (what a change to a record affects and "
                 "what governs it; else impact). "
-                "Actions: search, check_project, upsert_*, get_record, list_*, impact, sleep_*, "
+                "Actions: search, check_project, dream_sample, upsert_*, get_record, list_*, impact, sleep_*, "
                 "share_project, revoke_share, list_shares, list_prompts, get_prompt, "
                 "subscribe_project, unsubscribe_project, list_subscriptions, "
                 "poll_subscriptions (changes since your last poll), "
@@ -202,7 +204,7 @@ def register(ctx) -> None:
                         "description": (
                             "Skill name: reqall-context, reqall-intend, reqall-persist, "
                             "reqall-document, reqall-triage, reqall-review, "
-                            "reqall-sleep (reqall- prefix optional)"
+                            "reqall-sleep, reqall-dream (reqall- prefix optional)"
                         ),
                     },
                 },
@@ -253,12 +255,12 @@ def register(ctx) -> None:
         name="reqall",
         handler=command,
         description=(
-            "Reqall memory: status | check | context | intend | persist | review (read-only) | sleep | "
+            "Reqall memory: status | check | context | intend | persist | review (read-only) | sleep | dream | "
             "ensure-install"
         ),
         args_hint=(
             "status | check | context | intend | persist | document | triage | review | "
-            "sleep [org/repo] | ensure-install"
+            "sleep [org/repo] | dream [seed prompt] | ensure-install"
         ),
     )
 
@@ -510,6 +512,7 @@ def _slash_reqall(raw_args: str, *, ctx=None, session_key: Optional[str] = None,
         "document": "reqall-document",
         "triage": "reqall-triage",
         "sleep": "reqall-sleep",
+        "dream": "reqall-dream",
     }
     if verb in skill_verbs:
         dumped = json.loads(_handle_reqall_skill({"name": skill_verbs[verb]}))
@@ -522,6 +525,8 @@ def _slash_reqall(raw_args: str, *, ctx=None, session_key: Optional[str] = None,
         )
         if verb == "sleep" and rest:
             header += f"\nProject hint: `{rest}`\n"
+        if verb == "dream" and rest:
+            header += f"\nSeed prompt: `{rest}`\n"
         if verb == "persist":
             header += (
                 "\nAfter record/link readbacks, use reqall_session action=acknowledge "
@@ -530,7 +535,7 @@ def _slash_reqall(raw_args: str, *, ctx=None, session_key: Optional[str] = None,
         return header + "\n" + dumped.get("body", "")
     return (
         "Usage: /reqall status | check | context | intend | persist | document | "
-        "triage | review | sleep [org/repo] | prompt [name] | ensure-install\n"
+        "triage | review | sleep [org/repo] | dream [seed prompt] | prompt [name] | ensure-install\n"
         "Plugin API tool: reqall action=<mcp_tool_name> arguments={...}\n"
         "Skill dump (no skill_view): reqall_skill or /reqall persist|context|…\n"
         "Host MCP names: mcp__reqall__search or mcp__Reqall__search (any case)\n"

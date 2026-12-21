@@ -87,7 +87,7 @@ def track_result(sid, tool_name, args, result, *, call_id=None):
             def partial(st):
                 data = normalized.get('data')
                 record = _record(data)
-                if record and _same_project(st, record):
+                if record and _same_project(st, record) and record.get('kind') != 'dream':
                     st['dirty'] = True
                     st['work_revision'] = int(st.get('work_revision', 0)) + 1
                     pending = st.setdefault('pending_write_failures', [])
@@ -108,6 +108,9 @@ def track_result(sid, tool_name, args, result, *, call_id=None):
         if action == 'upsert_record':
             st['ledger_revision'] = int(st.get('ledger_revision', 0)) + 1
             st['pending_write_failures'] = [v for v in st.get('pending_write_failures', []) if v != record['id']]
+            # Speculative dreams never count as persisted code outcomes or intent.
+            if record.get('kind') == 'dream':
+                return
         key = 'consulted_records' if action == 'get_record' else ('written_intents' if _is_commitment(st, record) else 'outcome_records')
         ids = st.setdefault(key, [])
         if record['id'] not in ids:
@@ -153,7 +156,7 @@ def _acknowledge(sid, args, st):
                 return {'ok': False, 'error': 'unverified_intent'}
         for rid in ids:
             rec = _record(client.mcp_call('get_record', {'id': rid}))
-            if not rec or rec['id'] != rid or not _same_project(st, rec) or _is_commitment(st, rec):
+            if not rec or rec['id'] != rid or not _same_project(st, rec) or _is_commitment(st, rec) or rec.get('kind') == 'dream':
                 return {'ok': False, 'error': 'unverified_outcome'}
             data = _payload(client.mcp_call('list_links', {'entity_id': rid, 'entity_type': 'records', 'direction': 'outgoing', 'limit': 100, 'offset': 0}))
             if not isinstance(data, dict) or not isinstance(data.get('links'), list):

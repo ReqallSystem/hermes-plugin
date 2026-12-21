@@ -15,7 +15,7 @@ what the record documents; never retry or disguise a value to defeat redaction.
 - `reqall_session`: `status`, `select_intent`, and verified `acknowledge`.
 - `reqall_skill`: load bundled guidance when host skill loading is unavailable.
 - Skills: `reqall-context`, `reqall-intend`, `reqall-document`, `reqall-persist`,
-  `reqall-triage`, `reqall-review`, and `reqall-sleep`.
+  `reqall-triage`, `reqall-review`, `reqall-sleep`, and `reqall-dream`.
 
 Host tools may be named `mcp__reqall__*` or `mcp__Reqall__*`. Prefer native `reqall`
 for typed verification: host MCP rendering can discard structured record identity.
@@ -100,7 +100,11 @@ performed after delegation. If nothing is pending and there is no new finding,
 stop without creating a record merely to satisfy a reminder.
 
 Prefer `issue`, `todo`, `spec`, `arch`, `test`, or `info`; `work` is an ephemeral log.
-SLEEP retains `work_review`, `promote`, and `discard` plus its other operations.
+`dream` records are created only on explicit Dream requests (`reqall-dream` /
+`dream_sample`), stay out of normal context, and never satisfy persistence
+acknowledgement. SLEEP retains `work_review`, `dream_review`, `promote`,
+`keep_dream`, and `discard` plus its other operations (confirm before promoting
+a dream to `spec` or `arch`).
 
 ## Actual hook timing
 
