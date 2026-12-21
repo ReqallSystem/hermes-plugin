@@ -380,13 +380,17 @@ def pre_llm_call(**kwargs: Any) -> Optional[Dict[str, str]]:
                             current['project_id'] = pid
                     st = state.update(sid, save_project)
             query = conceptual_query('', prompt) or prompt[:500]
-            sr = client.search(query, project_name=binding.name, limit=5)
-            opened = client.list_open_records(st['project_id']) if st.get('project_id') is not None else None
+            # recall and unfinished when the server's tool list offers them;
+            # otherwise search and the open list_records listing.
+            sr = client.recall(query, project_name=binding.name, limit=5)
+            opened = client.unfinished(st['project_id']) if st.get('project_id') is not None else None
             chunks.append(client.format_recall(binding.name, sr, opened, binding=binding.as_dict()))
             chunks.append(
                 'Before edits, search for relevant intent. When supported by the tool schema, use '
                 'include_body: true, max_body_chars: 2000 and status only for lifecycle filters. '
                 'Reuse full hits; get_record only for missing or truncated bodies during recall. '
+                'Look up a file path with search, not recall. Before changing tracked work, call '
+                'implications with the record ID when the server offers it, otherwise impact. '
                 'Reading is consultation, not a commitment; select existing specs with '
                 'reqall_session action=select_intent record_id=ID.')
         updates = _subscription_updates(sid, st)

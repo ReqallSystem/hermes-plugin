@@ -42,6 +42,9 @@ SKILLS = (
 
 # MCP tool names the native `reqall` action tool can invoke via HTTP.
 REQALL_ACTIONS = (
+    "recall",
+    "unfinished",
+    "implications",
     "search",
     "check_project",
     "upsert_project",
@@ -133,6 +136,11 @@ def register(ctx) -> None:
             "description": (
                 "Call Reqall memory API (same operations as MCP server `reqall`). "
                 "Use when host tools mcp__reqall__* / mcp__Reqall__* are unavailable. "
+                "Three read-only actions answer a whole question when the server offers "
+                "them: recall (what to know before acting; else search), unfinished "
+                "(open, blocked or unverified work in a project; else list_records with "
+                "status open) and implications (what a change to a record affects and "
+                "what governs it; else impact). "
                 "Actions: search, check_project, upsert_*, get_record, list_*, impact, sleep_*, "
                 "share_project, revoke_share, list_shares, list_prompts, get_prompt, "
                 "subscribe_project, unsubscribe_project, list_subscriptions, "

@@ -28,6 +28,13 @@ EVENT_WRITE_TOOLS = frozenset(
         "delete_project",
     }
 )
+# Read-only tools that answer a whole question. Older servers lack them; each
+# names the tool to use instead.
+WHOLE_QUESTION_FALLBACKS = {
+    "recall": "search",
+    "unfinished": "list_records with status: open",
+    "implications": "impact",
+}
 _session_id_tools: Optional[frozenset] = None
 _schemas: Dict[str, Dict[str, dict]] = {}
 
@@ -238,7 +245,13 @@ def mcp_call(
             args["direction"] = requested
         else:
             args.pop("direction", None)
-            warning = "Requested impact direction unavailable; using server default. Inspect list_links too."
+            warning = ("Requested impact direction unavailable; using server default (outgoing links only). "
+                       "Inspect list_links for incoming dependencies too.")
+    elif tool_name in WHOLE_QUESTION_FALLBACKS:
+        if not tool_offered(tool_name, env):
+            return {"ok": False, "error": f"{tool_name}_unavailable",
+                    "detail": f"The server's tool list does not offer {tool_name}. "
+                              f"Use {WHOLE_QUESTION_FALLBACKS[tool_name]}."}
     elif tool_name == "check_project" or (tool_name == "upsert_record" and "project_name" in args):
         props = _tool_properties(env).get(tool_name)
         if tool_name == "check_project" and props is None:
@@ -276,6 +289,11 @@ def _tool_properties(env=None) -> Dict[str, dict]:
             schemas[tool["name"]] = props
     _schemas[endpoint] = schemas
     return schemas
+
+
+def tool_offered(tool_name: str, env=None) -> bool:
+    """True when the server's tools/list names the tool. Failed discovery is not an offer."""
+    return tool_name in _tool_properties(env)
 
 
 def tools_with_session_id(env=None) -> frozenset:
@@ -318,6 +336,25 @@ def search(
     return mcp_call("search", args, env=env)
 
 
+def recall(
+    query: str,
+    project_name: Optional[str] = None,
+    limit: int = 5,
+    env=None,
+) -> Dict[str, Any]:
+    """Task-start context: `recall` when the server offers it, else `search`.
+
+    The result's `tool` names which one answered. A failed or empty recall is
+    returned as it is: it is never retried with search to force a result.
+    """
+    if not tool_offered("recall", env):
+        return {**search(query, project_name=project_name, limit=limit, env=env), "tool": "search"}
+    args: Dict[str, Any] = {"query": query, "limit": limit}
+    if project_name:
+        args["project_name"] = project_name
+    return {**mcp_call("recall", args, env=env), "tool": "recall"}
+
+
 def list_open_records(project_id: Any, env=None) -> Dict[str, Any]:
     if project_id is None:
         return {"ok": False, "error": "no_project_id"}
@@ -326,6 +363,19 @@ def list_open_records(project_id: Any, env=None) -> Dict[str, Any]:
         {"project_id": project_id, "status": "open", "limit": 10},
         env=env,
     )
+
+
+UNFINISHED_LIMIT = 5
+
+
+def unfinished(project_id: Any, env=None) -> Dict[str, Any]:
+    """Open work at task start: `unfinished` when offered, else the open listing."""
+    if project_id is None:
+        return {"ok": False, "error": "no_project_id"}
+    if not tool_offered("unfinished", env):
+        return {**list_open_records(project_id, env=env), "tool": "list_records"}
+    result = mcp_call("unfinished", {"project_id": project_id, "limit": UNFINISHED_LIMIT}, env=env)
+    return {**result, "tool": "unfinished"}
 
 
 def subscribe_project(project_id: Any, subscriber: str, env=None) -> Dict[str, Any]:
@@ -474,6 +524,45 @@ def _recall_page(result: dict, key: str, budget: int) -> str:
     return text if len(text) <= budget else "(page exceeds recall budget)"
 
 
+def _unfinished_page(result: dict, budget: int) -> str:
+    """Render `unfinished` as intact JSON: keep section totals, trim the least pressing items."""
+    data = result.get("data")
+    if not isinstance(data, dict) or not isinstance(data.get("sections"), list):
+        return ""
+    sections = []
+    for section in data["sections"]:
+        if not isinstance(section, dict) or not isinstance(section.get("items"), list):
+            continue
+        if section["items"] or section.get("total"):
+            sections.append({**section, "items": list(section["items"])})
+    gaps = [dict(gap) for gap in data.get("gaps") or []
+            if isinstance(gap, dict) and (gap.get("flagged_total") or gap.get("flagged"))]
+    if not sections and not gaps:
+        return ""
+    page: Dict[str, Any] = {"sections": sections}
+    if gaps:
+        page["gaps"] = gaps
+
+    def render():
+        return json.dumps(page, ensure_ascii=False, separators=(",", ":"), default=str)
+
+    text = render()
+    # Sections arrive most pressing first, so trim from the end: gap details, then items.
+    for gap in reversed(gaps):
+        if len(text) <= budget:
+            return text
+        if isinstance(gap.get("flagged"), list) and gap["flagged"]:
+            gap["flagged"] = []
+            page["recall_truncated"] = True
+            text = render()
+    for section in reversed(sections):
+        while section["items"] and len(text) > budget:
+            section["items"].pop()
+            page["recall_truncated"] = True
+            text = render()
+    return text if len(text) <= budget else "(page exceeds recall budget)"
+
+
 def format_recall(
     project_name: Optional[str],
     search_result: Dict[str, Any],
@@ -499,27 +588,47 @@ def format_recall(
             "Do not upsert_project until you have a real org/repo or "
             "REQALL_PROJECT_NAME."
         )
+    recalled = search_result.get("tool") == "recall"
+    hits, source = ("### Recall hits", "### Recall") if recalled else ("### Search hits", "### Search")
     search_text = _recall_page(search_result, "results", 3500) if search_result.get("ok") else ""
     if search_text and not re.match(r"no results", search_text, re.I):
-        lines.extend(["", "### Search hits", search_text])
+        lines.extend(["", hits, search_text])
     elif search_result and not search_result.get("ok"):
         lines.extend(
-            ["", "### Search", f"(unavailable: {search_result.get('error')})"]
+            ["", source, f"(unavailable: {search_result.get('error')})"]
         )
+    elif recalled:
+        lines.extend(["", hits, "(none) Recall found nothing relevant. Say so and proceed; "
+                                "do not retry with `search` to force a result."])
     else:
-        lines.extend(["", "### Search hits", "(none)"])
+        lines.extend(["", hits, "(none)"])
+    found = search_result.get("data") if recalled and search_result.get("ok") else None
+    found = found.get("project") if isinstance(found, dict) else None
+    if isinstance(found, dict) and found.get("found") is False:
+        lines.append(
+            f"Recall matched no readable project named `{found.get('name')}`. "
+            "Check the name before trusting records from other projects."
+        )
 
     if open_result and open_result.get("ok"):
-        open_text = _recall_page(open_result, "records", 1500)
-        if open_text:
-            lines.extend(["", "### Open records", open_text])
+        if open_result.get("tool") == "unfinished":
+            open_text = _unfinished_page(open_result, 2500)
+            if open_text:
+                lines.extend(["", "### Unfinished work", open_text])
+        else:
+            open_text = _recall_page(open_result, "records", 1500)
+            if open_text:
+                lines.extend(["", "### Open records", open_text])
 
     lines.extend(
         [
             "",
-            "Continue with the user task. For non-trivial work use Reqall MCP "
-            "tools when available (`search`, `get_record`, `impact`). Before "
-            "ending meaningful work, persist with `upsert_record` (and links). "
+            "Continue with the user task. For non-trivial work use Reqall "
+            "tools: `recall` (else `search`) for context, `get_record` for an "
+            "exact read, and `implications` (else `impact`) before changing "
+            "tracked work. The `else` tool is for a server that does not offer "
+            "the first. Before ending meaningful work, persist with "
+            "`upsert_record` (and links). "
             "Skills: reqall-context, reqall-document, reqall-persist.",
         ]
     )

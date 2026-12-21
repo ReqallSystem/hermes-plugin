@@ -21,6 +21,10 @@ EXPECTED_MCP_OPS = (
 
 EXPECTED_MCP_TOOLS = tuple(f"mcp__reqall__{op}" for op in EXPECTED_MCP_OPS)
 
+# Offered by newer servers only. Reported when present; never counted as missing,
+# so an older server stays healthy.
+OPTIONAL_MCP_OPS = ("recall", "unfinished", "implications")
+
 # Legacy / docs aliases agents may still search for
 NAME_ALIASES_NOTE = (
     "Host MCP names use double underscores and the mcp_servers key as-is: "
@@ -56,12 +60,15 @@ def match_expected(
 ) -> Dict[str, List[str]]:
     by_op = {op: [] for op in EXPECTED_MCP_OPS}
     extras: List[str] = []
+    optional: List[str] = []
     for raw in registered_tools:
         if not is_reqall_mcp_tool(raw):
             continue
         op = mcp_op_name(raw)
         if op in by_op:
             by_op[op].append(raw)
+        elif op in OPTIONAL_MCP_OPS:
+            optional.append(f"mcp__reqall__{op}")
         else:
             extras.append(raw)
     present = [f"mcp__reqall__{op}" for op, found in by_op.items() if found]
@@ -71,6 +78,7 @@ def match_expected(
         "expected_mcp_tools_present": present,
         "expected_mcp_tools_missing": missing,
         "actual_mcp_tool_names": actual,
+        "optional_mcp_tools_present": sorted(set(optional)),
         "extra_reqall_mcp_tools": extras,
     }
 
@@ -131,6 +139,7 @@ def probe_mcp_host() -> Dict[str, Any]:
         "expected_mcp_tools_present": matched["expected_mcp_tools_present"],
         "expected_mcp_tools_missing": matched["expected_mcp_tools_missing"],
         "actual_mcp_tool_names": matched["actual_mcp_tool_names"],
+        "optional_mcp_tools_present": matched["optional_mcp_tools_present"],
         "name_note": NAME_ALIASES_NOTE,
         "session_guidance": SESSION_GUIDANCE,
         "skills_host": skills_host_probe(all_tool_names),

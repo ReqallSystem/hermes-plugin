@@ -118,6 +118,28 @@ class ReqallPluginTests(unittest.TestCase):
                                  ('impact', {'entity_id': 1, 'direction': 'incoming'}),
                                  ('upsert_record', update), ('check_project', project)])
 
+    def test_whole_question_actions_reach_a_server_that_offers_them(self):
+        calls = self._schema_calls({'recall': {'query': {}}, 'unfinished': {'project_id': {}},
+                                    'implications': {'entity_id': {}}})
+        sent = [('recall', {'query': 'auth', 'project_name': 'org/repo'}),
+                ('unfinished', {'project_id': 2}), ('implications', {'entity_id': 9})]
+        for action, arguments in sent:
+            reply = self.pkg._handle_reqall_action({'action': action, 'arguments': arguments,
+                                                    'session_id': 'whole-question'})
+            self.assertTrue(json.loads(reply)['ok'], reply)
+        # Read-only: sent as given, with no session_id attached.
+        self.assertEqual(calls, sent)
+
+    def test_whole_question_actions_name_the_fallback_on_an_older_server(self):
+        calls = self._schema_calls({'search': {}, 'impact': {}, 'list_records': {}})
+        for action, fallback in [('recall', 'search'), ('unfinished', 'list_records'),
+                                 ('implications', 'impact')]:
+            reply = json.loads(self.pkg._handle_reqall_action({'action': action, 'arguments': {}}))
+            self.assertFalse(reply['ok'])
+            self.assertEqual(reply['error'], f'{action}_unavailable')
+            self.assertIn(fallback, reply['detail'])
+        self.assertEqual(calls, [])
+
     def test_partial_schema_preserves_project_guards(self):
         calls = self._schema_calls({'search': {'include_body': {}},
                                     'impact': {'direction': {'enum': ['outgoing']}},

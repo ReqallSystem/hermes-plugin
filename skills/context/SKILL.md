@@ -45,19 +45,52 @@ Use `upsert_project` with the exact binding only when needed to obtain `project_
 
 ## Procedure
 
-1. Search with a conceptual query from the task, scoped to `project_name`. If
-   results are weak, broaden the concept or search across projects without
-   changing the selected write project. Say when recall returns no relevant hits.
-2. For substantial project work, ensure the selected project exists and list open
-   records with `project_id` and `status: open`. Follow pagination if reporting
-   all results; do not claim totals from one partial page.
-3. When supported by the tool schema, search with `include_body: true` and
-   `max_body_chars: 2000` before edits. Pass `status: "open"` only for open work;
-   check statuses locally on older servers. Reuse complete hits; call `get_record`
-   for relevant missing bodies or `body_truncated: true`. For tracked work use
-   `impact` with `direction: "semantic"` when advertised: follow `implemented_by`,
-   `tested_by`, `blocks`, `contains` and `related`. Otherwise omit direction and
-   inspect `list_links` for incoming dependencies too.
+The server's tool list decides which tool each step uses. `recall`, `unfinished`
+and `implications` are read-only and take no `session_id`. On a server that does
+not offer one, `reqall action=<name>` fails with `<name>_unavailable` and names
+the older tool: use that.
+
+1. Recall context for the task. When the server offers `recall`, call it with a
+   conceptual query from the task and the bound `project_name`. One call returns
+   the best matches with their bodies and up to 5 linked records each. It leaves
+   out superseded (`archived`) and cancelled (`inactive`) records unless you pass
+   `include_stale: true` or a `status`. When it returns nothing, nothing is
+   relevant: say so and proceed. Do not retry with `search` to force a result.
+   If `project.found` is `false`, the name matched no readable project: check the
+   name before trusting records from other projects.
+
+   When `recall` is not offered (older server), call `search` with the same query
+   and `project_name`. When supported by the tool schema, pass `include_body: true`
+   and `max_body_chars: 2000`. Pass `status: "open"` only for open work; check
+   statuses locally when the schema has no `status`. If results are weak, broaden
+   the concept or search across projects without changing the selected write project.
+
+   With either tool, reuse complete hits; call `get_record` only for a relevant
+   missing body or `body_truncated: true`. To look up a file path before an edit,
+   use `search`, not `recall`.
+2. For substantial project work, ensure the selected project exists and list what
+   is unfinished. When the server offers `unfinished`, call it with `project_id`
+   (or `project_name`). It returns `sections` in priority order (`blocking`,
+   `blocked`, `open_issues`, `open_todos`, `open_specs`, `active_work`,
+   `open_tests`), each with a `total` and `items`, then `gaps`: specs with no
+   implementation, no test, an open blocker, or still open but apparently
+   implemented. Report a section's `total`, not the number of items shown.
+
+   When `unfinished` is not offered (older server), call `list_records` with
+   `project_id` and `status: open`. Follow pagination if reporting all results;
+   do not claim totals from one partial page.
+3. Before changing tracked work, find what the change touches. When the server
+   offers `implications`, call it with the record's `entity_id`. It returns
+   `affected` (what implements it, tests it, is blocked by it or is contained in
+   it), `governed_by` (what it implements, tests, is blocked by or is part of) and
+   `see_also` (records only related to it). `truncated` says which lists were cut.
+
+   When `implications` is not offered (older server), call `impact`. With
+   `direction: "semantic"`, when advertised, it follows what implements the
+   record, tests it, is blocked by it or is contained in it to full depth, and
+   lists records only `related` to it one hop out without following them further.
+   Otherwise omit direction and inspect `list_links` for incoming dependencies too.
+   Skip this step for new work and simple questions.
 4. If an existing agreed `spec` / `arch` is the current intent, select it using
    `reqall_session action=select_intent record_id=<id> session_id=<session_id>`
    and verify via status; do not create a duplicate merely to mark it selected.

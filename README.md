@@ -133,12 +133,37 @@ for open-only queries; if unavailable, check statuses locally. Turn-start recall
 keeps JSON rows intact and marks omitted bodies `body_truncated: true`. A present
 body without that flag is complete. Exact write verification still uses `get_record`.
 
-`impact` defaults to `direction: "semantic"` when advertised. On older servers
-inspect `list_links` too. `reqall action=check_project` runs a read-only check
+The native client's `impact` defaults to `direction: "semantic"` when advertised.
+It follows what implements a record, tests it, is blocked by it or is contained
+in it to full depth, and lists records only `related` to it one hop out without
+following them further. On older servers the default follows outgoing links
+only: inspect `list_links` too. `reqall action=check_project` runs a read-only check
 when available. It and `upsert_record` accept `project_name` alone or alongside
 a matching `project_id` when supported. Updates validate the existing name;
 moving requires explicit `project_id`. On legacy servers verify the ID first:
 the client refuses to silently drop a supplied name. Never bypass a mismatch.
+
+### Tools that answer a whole question
+
+Three read-only tools are used when the server's tool list offers them. On an
+older server the plugin uses the tool named in brackets:
+
+- `recall` (else `search`): the records relevant to the task, with their bodies
+  and the records each is linked to, in one call. Superseded and cancelled
+  records are left out, and nothing comes back when nothing is relevant.
+- `unfinished` (else `list_records` with `status: "open"`): what is blocking,
+  blocked, open or unverified in the project.
+- `implications` (else `impact`): what a change to a record affects, what
+  governs it, and what is only related to it.
+
+Turn-start recall calls `recall` and `unfinished` itself and falls back the same
+way; `reqall-context` follows the same steps. An empty `recall` is reported as
+"nothing relevant" and is not retried with `search`. `reqall action=recall`,
+`unfinished` or `implications` on a server that does not offer the tool returns
+`<name>_unavailable` and names the fallback without calling the server.
+`reqall_status` lists the three under `optional_mcp_tools_present` and never
+reports them missing. `reqall-intend` and file-path lookups before an edit still
+use `search` and `impact`.
 
 To reference one exact record, send `@reqall:42` or a plain line such as
 `Compare this change with @reqall:42`. Keep punctuation outside the token.

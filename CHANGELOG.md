@@ -1,6 +1,15 @@
 # Changelog
 
-## Unreleased
+## 2026.12.6
+
+- Use `recall`, `unfinished` and `implications` when the server's tool list
+  offers them. Turn-start recall and `reqall-context` call `recall` instead of
+  `search`, `unfinished` instead of the open `list_records` listing, and
+  `implications` instead of `impact`; an older server keeps the previous tools.
+  An empty `recall` is not retried with `search`. The three are `reqall` actions
+  and optional in `reqall_status`: a server without them is still healthy.
+- Describe `impact` `direction: "semantic"` as it now behaves: records only
+  `related` are listed one hop out and not followed further.
 
 - Use schema-aware inline search bodies, lifecycle filters and semantic impact.
   Preserve complete JSON rows in turn-start recall, expose `check_project` and
